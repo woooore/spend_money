@@ -178,5 +178,46 @@ assert.deepStrictEqual(
   ]
 );
 
+// 더치페이(N빵) · 내 몫 · 정산 차감 음성 테스트
+const dp1 = P.parseTransaction('회식 10만원 삼성이로 결제하고 4명 엔빵했어', ctx);
+assert.strictEqual(dp1.amount, 100000);
+assert.strictEqual(dp1.splitCount, 4);
+assert.strictEqual(dp1.myShare, 25000);
+assert.strictEqual(dp1.cardId, '1');
+
+const dp2 = P.parseTransactions('저녁 10만원 긁었는데 내 몫은 3만원', ctx);
+assert.strictEqual(dp2.length, 1);
+assert.strictEqual(dp2[0].amount, 100000);
+assert.strictEqual(dp2[0].myShare, 30000);
+
+const dp3 = P.parseTransactions('저녁 10만원 긁었는데 7만원 돌려받았어', ctx);
+assert.strictEqual(dp3.length, 1);
+assert.strictEqual(dp3[0].amount, 100000);
+assert.strictEqual(dp3[0].myShare, 30000);
+
+// 음성 명령어 테스트 (카테고리 예산 / 전체 예산 / 월급날 시작일)
+assert.deepStrictEqual(P.parseVoiceCommand('식비 예산 50만원으로 설정해줘', {}), { kind: 'setCatBudget', category: '식비', amount: 500000 });
+assert.deepStrictEqual(P.parseVoiceCommand('이번 달 예산 150만원으로 설정', {}), { kind: 'setBudget', amount: 1500000 });
+assert.deepStrictEqual(P.parseVoiceCommand('월급날 25일로 바꿔줘', {}), { kind: 'setMonthStartDay', day: 25 });
+
+// 안드로이드 결제 알림(푸시/SMS) 자동 파싱 테스트
+const notif1 = P.parsePaymentNotification('삼성카드', '[삼성카드] 11/29 14:22 스타벅스 4,500원 일시불 승인', ctx);
+assert.strictEqual(notif1.ok, true);
+assert.strictEqual(notif1.amount, 4500);
+assert.strictEqual(notif1.memo, '스타벅스');
+assert.strictEqual(notif1.cardId, '1');
+assert.strictEqual(notif1.category, '식비');
+
+const notif2 = P.parsePaymentNotification('현대카드', '[현대카드] 승인 120,000원 3개월 쿠팡', ctx);
+assert.strictEqual(notif2.amount, 120000);
+assert.strictEqual(notif2.installment, 3);
+assert.strictEqual(notif2.memo, '쿠팡');
+assert.strictEqual(notif2.category, '쇼핑');
+
+const notif3 = P.parsePaymentNotification('신한카드', '[신한카드] 승인취소 15,000원 올리브영', ctx);
+assert.strictEqual(notif3.isCancel, true);
+assert.strictEqual(notif3.type, 'income');
+assert.strictEqual(notif3.amount, 15000);
+
 console.log('MULTI-TX TESTS PASSED!', JSON.stringify(multi1));
 console.log('ALL TESTS PASSED!');

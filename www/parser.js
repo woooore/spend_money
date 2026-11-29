@@ -85,8 +85,11 @@
 
   // 자주 나오는 음성인식 띄어쓰기·동음이의어·발음 오인식 보정 + 즉석 말바꾸기 교정
   function normalizeSpeechText(raw) {
+    // 음성인식: 엔빵/더치페이/정산 표현 정규화
     const pre = String(raw || '')
       .replace(/11\s*[조도]/g, '십일조')
+      .replace(/엔\s*빵|앤\s*빵|n\s*빵/gi, '엔빵')
+      .replace(/더치\s*페이/g, '더치페이')
       .replace(/유의\s*자|유\s+이자|유히\s*자/g, '유이자')
       .replace(/무의\s*자|무\s+이자/g, '무이자')
       .replace(/부분\s*무의\s*자/g, '부분무이자')
@@ -374,6 +377,36 @@
       usedDefault = !!card;
     }
 
+    // 더치페이(N빵) · 내 몫 · 정산(돌려받음) 먼저 추출 — 주 결제금액 오인식 방지
+    let splitCount = 0;
+    let explicitMyShare = 0;
+    let reimbursed = 0;
+    const splitM = work.match(/(\d{1,2})\s*(?:명(?:이서|에서|이)?\s*(?:엔빵|더치페이|나눠\s*냈?|분할)|빵)(?:했어(?:요)?|하고|함|했음)?|(?:엔빵|더치페이)\s*(\d{1,2})\s*명?(?:했어(?:요)?|하고|함)?/);
+    if (splitM) {
+      const cnt = +(splitM[1] || splitM[2] || 0);
+      if (cnt >= 2 && cnt <= 30) {
+        splitCount = cnt;
+        work = work.replace(splitM[0], ' ');
+      }
+    }
+    const myShareM = work.match(/(?:내\s*몫(?:은|이)?|내꺼(?:는)?|내가\s*낸\s*건)\s*([0-9,.]+(?:\s*(?:억|만|천|백))?\s*원?|[일이삼사오육칠팔구십백천만]+(?:\s*[일이삼사오육칠팔구십백천만]+)*\s*원?)/);
+    if (myShareM) {
+      const ex = extractAmount(myShareM[1]);
+      if (ex.amount > 0) {
+        explicitMyShare = ex.amount;
+        work = work.replace(myShareM[0], ' ');
+      }
+    }
+    const reimbM = work.match(/([0-9,.]+(?:\s*(?:억|만|천|백))?\s*원?|[일이삼사오육칠팔구십백천만]+원?)\s*(?:돌려\s*받았|정산\s*받았|이체\s*받았)(?:어요?|어|음|고)?/);
+    if (reimbM) {
+      const ex = extractAmount(reimbM[1]);
+      if (ex.amount > 0) {
+        reimbursed = ex.amount;
+        work = work.replace(reimbM[0], ' ');
+      }
+    }
+    work = work.replace(/엔빵(?:했어(?:요)?|하고|함)?|더치페이(?:했어(?:요)?|하고|함)?/g, ' ');
+
     // 금액 추출
     let { amount, matched } = extractAmount(work);
     if (matched) work = work.replace(matched, ' ');
@@ -385,7 +418,7 @@
     }
     const isIncome = userCat
       ? (ctx.incomeCats || []).includes(userCat)
-      : INCOME_WORDS.some(w => text.includes(w)) && !/(샀|삿|썼|결제|사용|냈|먹었)/.test(text);
+      : !(reimbursed > 0 || explicitMyShare > 0 || splitCount >= 2) && INCOME_WORDS.some(w => text.includes(w)) && !/(샀|삿|썼|결제|사용|냈|먹었|긁었)/.test(text);
     if (isIncome && !amount && /월급|급여|봉급/.test(text) && ctx.salary) amount = ctx.salary;
 
     const type = isIncome ? 'income' : 'expense';
@@ -420,6 +453,12 @@
     if (!memo) memo = category;
 
     const finalDayMode = isRecurring ? ((card && recurringDayMode === 'cardPayDay') ? 'cardPayDay' : 'custom') : undefined;
+    let myShare = null;
+    if (type === 'expense' && amount > 0) {
+      if (explicitMyShare > 0 && explicitMyShare < amount) myShare = explicitMyShare;
+      else if (reimbursed > 0 && reimbursed < amount) myShare = amount - reimbursed;
+      else if (splitCount >= 2) myShare = Math.round(amount / splitCount);
+    }
     return {
       type, amount, date, category, memo,
       installment: type === 'expense' ? installment : 1,
@@ -429,6 +468,8 @@
       freeMonths: (type === 'expense' && installment > 1 && interestMode === 'partial') ? freeMonths : 0,
       cardId: card ? card.id : null,
       payment: card ? 'card' : (cash ? 'cash' : 'none'),
+      splitCount: splitCount >= 2 ? splitCount : undefined,
+      myShare: myShare != null ? myShare : undefined,
       isRecurring,
       recurringDayMode: finalDayMode,
       recurringDay: isRecurring ? recurringDay : undefined,
@@ -519,9 +560,13 @@
       else merged.push(pending);
     }
 
-    // 2단계: 한 절 안에 연결어 없이 여러 금액이 나열된 경우도 분리
+    // 2단계: 한 절 안에 연결어 없이 여러 금액이 나열된 경우도 분리 (더치페이/정산 문장은 1건 유지)
     const finalChunks = [];
     for (const ch of merged) {
+      if (/(?:내\s*몫|내꺼|돌려\s*받|정산\s*받|엔빵|더치페이)/.test(ch)) {
+        finalChunks.push(ch);
+        continue;
+      }
       const sub = splitJuxtaposedAmounts(ch);
       if (sub.length >= 2 && sub.every(s => parseTransaction(s, ctx).ok)) {
         finalChunks.push(...sub);
@@ -697,7 +742,93 @@
     };
   }
 
-  const api = { parseTransaction, parseTransactions, parseReceipt, parseReceiptList, inferCategory, normalizeSpeechText, koreanToNumber, CATEGORIES, INCOME_CATEGORIES, ymd };
+  // 음성 명령어 인식 (예산 설정, 카테고리 예산 설정, 월급날 시작일 설정)
+  function parseVoiceCommand(rawText, ctx) {
+    ctx = ctx || {};
+    const s = normalizeSpeechText(rawText).trim();
+    if (!s) return null;
+
+    // 1) 월급날 / 월 시작일 설정: "월급날 25일로 설정해줘", "월 시작일 10일"
+    if (/(?:월급날|월\s*시작일|시작일|기준일)/.test(s) && /(?:설정|바꿔|변경|으로|로|해줘|야)/.test(s)) {
+      const dm = s.match(/(\d{1,2})\s*일/);
+      if (dm && +dm[1] >= 1 && +dm[1] <= 28) {
+        return { kind: 'setMonthStartDay', day: +dm[1] };
+      }
+    }
+
+    // 2) 예산 설정: "식비 예산 50만원", "이번 달 예산 150만원으로 설정"
+    if (/예산/.test(s)) {
+      const ex = extractAmount(s);
+      if (ex.amount > 0) {
+        const expCats = ctx.expenseCats || Object.keys(CATEGORIES);
+        const hitCat = expCats.find(c => s.includes(c) || (c === '교통' && s.includes('교통비')) || (c === '통신' && s.includes('통신비')));
+        if (hitCat) return { kind: 'setCatBudget', category: hitCat, amount: ex.amount };
+        return { kind: 'setBudget', amount: ex.amount };
+      }
+    }
+    return null;
+  }
+
+  // 안드로이드 결제 푸시 알림 / 카드 SMS 자동 파싱
+  function parsePaymentNotification(title, body, ctx) {
+    ctx = ctx || {};
+    const cards = ctx.cards || [];
+    const now = ctx.now || new Date();
+    const full = `${title || ''} ${body || ''}`.replace(/\s+/g, ' ').trim();
+    if (!full) return { ok: false };
+
+    const isCancel = /취소/.test(full);
+    const amtM = full.match(/([1-9][0-9,]*)\s*원/);
+    const amount = amtM ? parseInt(amtM[1].replace(/,/g, ''), 10) : 0;
+    if (!(amount > 0)) return { ok: false };
+
+    let installment = 1;
+    const im = full.match(/(\d{1,2})\s*개월/);
+    if (im && +im[1] >= 2 && +im[1] <= 60) installment = +im[1];
+
+    const card = matchCardFromText(full, cards, ctx.defaultCardId);
+
+    // 날짜 (알림 내 MM/DD가 있으면 반영, 없으면 오늘)
+    let date = ymd(now);
+    const dm = full.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})(?:\s+\d{1,2}:\d{2})?/);
+    if (dm && +dm[1] >= 1 && +dm[1] <= 12 && +dm[2] >= 1 && +dm[2] <= 31) {
+      date = `${now.getFullYear()}-${String(+dm[1]).padStart(2, '0')}-${String(+dm[2]).padStart(2, '0')}`;
+    }
+
+    // 가맹점명 깔끔하게 추출
+    let memo = String(body || title || '')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/(?:누적|잔액|이용액|한도)\s*[:：]?\s*[0-9,]+\s*원?/g, ' ')
+      .replace(/\d{2,4}[./-]\d{1,2}[./-]\d{1,2}/g, ' ')
+      .replace(/\d{1,2}[./-]\d{1,2}/g, ' ')
+      .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
+      .replace(/[+-]?[0-9,]+\s*원/g, ' ')
+      .replace(/\d{1,2}\s*개월/g, ' ')
+      .replace(/(?:삼성|신한|현대|국민|KB|롯데|우리|하나|농협|NH|비씨|BC|토스|카카오|네이버)(?:카드|페이|뱅크|SOL페이)?/gi, ' ')
+      .replace(/(?:승인취소|결제취소|결제완료|승인|결제|출금|입금|일시불|할부|체크|신용|본인|가족|Web발신|국외|해외)/g, ' ')
+      .replace(/[가-힣]\*[가-힣]님?/g, ' ')
+      .replace(/[()|·•]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (!memo) memo = isCancel ? '결제취소' : '카드결제';
+    if (memo.length > 35) memo = memo.slice(0, 35);
+
+    const category = catFromText(memo + ' ' + full, ctx.keywords);
+    return {
+      type: isCancel ? 'income' : 'expense',
+      amount,
+      date,
+      category: isCancel ? '부수입' : category,
+      memo: isCancel ? `[취소] ${memo}` : memo,
+      installment: isCancel ? 1 : installment,
+      interestFree: true,
+      cardId: card ? card.id : null,
+      payment: card ? 'card' : 'none',
+      isCancel,
+      ok: true
+    };
+  }
+
+  const api = { parseTransaction, parseTransactions, parseVoiceCommand, parsePaymentNotification, parseReceipt, parseReceiptList, inferCategory, normalizeSpeechText, koreanToNumber, CATEGORIES, INCOME_CATEGORIES, ymd };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Parser = api;
 })(typeof window !== 'undefined' ? window : globalThis);

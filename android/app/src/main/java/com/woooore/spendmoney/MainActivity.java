@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OfflineOcrPlugin.class);
         registerPlugin(NativeSpeechPlugin.class);
+        registerPlugin(PaymentAutoPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
