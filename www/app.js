@@ -703,10 +703,7 @@
       <p class="muted" style="margin:0 0 8px">카테고리를 눌러 단어를 등록하세요. 예: 교회·헌금·십일조 → ⛪ 헌금</p>
       <div class="muted" style="margin:8px 0 4px">지출</div><div class="chips">${EXP_CATS.map(catChip).join('')}</div>
       <div class="muted" style="margin:12px 0 4px">수입</div><div class="chips">${INC_CATS.map(catChip).join('')}</div></div>
-    <div class="box"><h3>데이터</h3><div class="btns">
-      <button class="btn gray" id="exJson">백업(JSON)</button><button class="btn gray" id="exCsv">CSV 내보내기</button><button class="btn gray" id="imJson">불러오기</button></div>
-      <div class="btns"><button class="btn red" id="reset">전체 삭제</button></div>
-      <input type="file" id="file" accept=".json" style="display:none"></div>
+    <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3><p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원으로 설정해줘" / "월급날 25일로 바꿔줘"<br>"월급 들어왔어" (설정한 월급 자동 입력)</p></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
@@ -736,13 +733,8 @@
       save(); toast('저장됐어요'); render();
     };
     bindEnterFlow($('#sBasicBox'), () => [$('#sSalary'), $('#sBudget'), $('#sStartDay'), $('#sGemini')], () => $('#sSave').click());
-    $('#exJson').onclick = () => download('가계부백업.json', JSON.stringify(S, null, 2), 'application/json');
-    $('#exCsv').onclick = () => download('가계부.csv', '\ufeff날짜,구분,카테고리,금액,결제수단,메모\n' + S.txs.map(t => [t.date, t.type === 'income' ? '수입' : '지출', t.category, t.amount, cardOf(t.cardId)?.name || (t.payment === 'cash' ? '현금' : ''), '"' + (t.memo || '').replace(/"/g, '""') + '"'].join(',')).join('\n'), 'text/csv');
-    $('#imJson').onclick = () => $('#file').click();
-    $('#file').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(x => { try { const d = JSON.parse(x); if (!d.txs) throw 0; S = d; save(); render(); toast('불러왔어요'); } catch (err) { toast('올바른 파일이 아니에요'); } }); };
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
   }
-  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
 
   // ---------- 모달 ----------
   const closeModal = () => $('#modal').classList.add('hidden');
