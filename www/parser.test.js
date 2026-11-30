@@ -219,5 +219,17 @@ assert.strictEqual(notif3.isCancel, true);
 assert.strictEqual(notif3.type, 'income');
 assert.strictEqual(notif3.amount, 15000);
 
+// 소비 감정(충동구매 / 잘 씀) 및 저축 목표 음성 명령 테스트
+const imp = P.parseTransaction('충동구매로 옷 5만원 샀어', ctx);
+assert.strictEqual(imp.mood, 'impulse');
+assert.strictEqual(imp.amount, 50000);
+assert.strictEqual(imp.memo, '옷');
+
+const goodTx = P.parseTransaction('가성비 치킨 만오천원 잘 샀어', ctx);
+assert.strictEqual(goodTx.mood, 'good');
+assert.strictEqual(goodTx.amount, 15000);
+
+assert.deepStrictEqual(P.parseVoiceCommand('일본 여행 100만원 목표 설정해줘', {}), { kind: 'addGoal', name: '일본 여행', target: 1000000 });
+
 console.log('MULTI-TX TESTS PASSED!', JSON.stringify(multi1));
 console.log('ALL TESTS PASSED!');

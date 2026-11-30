@@ -377,6 +377,16 @@
       usedDefault = !!card;
     }
 
+    // 소비 만족도/충동구매 태그 감지 ("충동구매로", "아깝게", "잘 샀어")
+    let mood = '';
+    if (/충동\s*구매|충동적?|아깝|아까워|아까운|낭비|헛돈|과소비|후회/.test(work)) {
+      mood = 'impulse';
+      work = work.replace(/(?:충동\s*구매(?:로|했어(?:요)?|함)?|충동(?:적으로|으로)?|아깝게|아까워|아까운|낭비(?:로|했어(?:요)?|함)?|헛돈|과소비(?:로|했어(?:요)?)?|후회(?:돼|됨|해)?)/g, ' ');
+    } else if (/잘\s*샀|알뜰|가성비|굿\s*소비/.test(work)) {
+      mood = 'good';
+      work = work.replace(/(?:잘\s*샀어요?|잘\s*샀어|알뜰하게|알뜰|가성비(?:로|좋게)?|굿\s*소비(?:로)?)/g, ' ');
+    }
+
     // 더치페이(N빵) · 내 몫 · 정산(돌려받음) 먼저 추출 — 주 결제금액 오인식 방지
     let splitCount = 0;
     let explicitMyShare = 0;
@@ -470,6 +480,7 @@
       payment: card ? 'card' : (cash ? 'cash' : 'none'),
       splitCount: splitCount >= 2 ? splitCount : undefined,
       myShare: myShare != null ? myShare : undefined,
+      mood: (type === 'expense' && mood) ? mood : undefined,
       isRecurring,
       recurringDayMode: finalDayMode,
       recurringDay: isRecurring ? recurringDay : undefined,
@@ -756,7 +767,19 @@
       }
     }
 
-    // 2) 예산 설정: "식비 예산 50만원", "이번 달 예산 150만원으로 설정"
+    // 2) 저축 목표 설정: "일본 여행 100만원 목표 설정해줘", "비상금 300만원 저축 목표"
+    if (/(?:저축\s*목표|목표\s*(?:설정|추가|금액)|모으기)/.test(s)) {
+      const ex = extractAmount(s);
+      if (ex.amount > 0) {
+        let name = s.replace(ex.matched, ' ')
+          .replace(/(?:저축\s*목표|목표\s*(?:설정|추가|금액)?|모으기|설정(?:해줘|해요|해)?|추가(?:해줘|해요|해)?|해줘|해요|으로|로|을|를)/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+        if (!name) name = '저축 목표';
+        return { kind: 'addGoal', name, target: ex.amount };
+      }
+    }
+
+    // 3) 예산 설정: "식비 예산 50만원", "이번 달 예산 150만원으로 설정"
     if (/예산/.test(s)) {
       const ex = extractAmount(s);
       if (ex.amount > 0) {

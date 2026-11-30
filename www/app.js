@@ -137,7 +137,7 @@
     if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   }
   applyTheme();
-  S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
+  S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.goals ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
   const getStartDay = () => Math.min(28, Math.max(1, +S.settings.monthStartDay || 1));
   // 월급날(시작일)이 설정된 경우 오늘이 포함된 주기로 초기 월 보정
   if (getStartDay() > 1 && new Date().getDate() < getStartDay()) {
@@ -278,7 +278,7 @@
 
   // ---------- 렌더 ----------
   function render() {
-    S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
+    S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.goals ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
     refreshCats();
     ensureRecurringAhead();
     const ab = $('#authBtn');
@@ -328,9 +328,10 @@
     const isSplit = t.type === 'expense' && t.myShare != null && t.myShare < t.amount;
     const eff = effectiveAmount(t);
     const splitBadge = isSplit ? `<span class="badge" style="margin-left:0;margin-right:4px">🤝${t.splitCount ? t.splitCount + '빵' : '정산'}</span>` : '';
+    const moodBadge = t.mood === 'impulse' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--exp)">😅아까움</span>' : (t.mood === 'good' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--inc)">👍잘씀</span>' : '');
     const splitSub = isSplit ? ` · 결제 ${won(t.amount)}` : '';
     return `<div class="tx" data-id="${t.id}"><div class="ic">${ICON[t.category] || '💸'}</div>
-      <div class="mid"><div>${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
+      <div class="mid"><div>${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${moodBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
       <div class="amt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${won(eff)}</div></div>`;
   }
   function bindTx(root) { root.querySelectorAll('.tx').forEach(e => e.onclick = () => openForm(S.txs.find(t => t.id === e.dataset.id))); }
@@ -352,6 +353,37 @@
     return [...pinned, ...auto];
   }
 
+  // 🌟 굿 소비 N일차 계산 (충동소비 없음 + 예산 설정 시 고정비 제외 일일 생활비 이내)
+  function computeGoodSpendStats(baseDate) {
+    const pr = periodRange(baseDate);
+    const todayS = Parser.ymd(nowKST());
+    const endCap = todayS < pr.end ? todayS : pr.end;
+    const pTxs = periodTxs(baseDate).filter(t => t.type === 'expense');
+    const fixedTotal = pTxs.filter(t => t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
+    const totalDays = Math.max(1, Math.round((pr.endDate - pr.startDate) / 864e5) + 1);
+    const bud = +S.settings.budget || 0;
+    const dailyGoodLimit = bud > 0 ? Math.round(Math.max(0, bud - fixedTotal) / totalDays) : Infinity;
+
+    const varByDay = {}, impByDay = {};
+    pTxs.forEach(t => {
+      if (!t.recurringId) varByDay[t.date] = (varByDay[t.date] || 0) + effectiveAmount(t);
+      if (t.mood === 'impulse') impByDay[t.date] = true;
+    });
+
+    const goodMap = {};
+    let goodCount = 0, streak = 0;
+    if (endCap >= pr.start) {
+      const capDt = new Date(endCap + 'T00:00:00');
+      for (let dt = new Date(pr.startDate); dt <= capDt; dt.setDate(dt.getDate() + 1)) {
+        const ds = Parser.ymd(dt);
+        const ok = !impByDay[ds] && (varByDay[ds] || 0) <= dailyGoodLimit;
+        if (ok) { goodMap[ds] = true; goodCount++; streak++; }
+        else { streak = 0; }
+      }
+    }
+    return { goodMap, goodCount, streak, dailyGoodLimit, todayGood: !!goodMap[endCap] };
+  }
+
   function renderCalendar() {
     const el = $('#tab-calendar');
     const pr = periodRange(cur);
@@ -362,10 +394,16 @@
       if (t.type === 'income') b.i += t.amount;
       else b.e += effectiveAmount(t);
     });
+    const gs = computeGoodSpendStats(cur);
 
-    // ⚡ 1초 원터치 즐겨찾기 바
+    // 🌟 굿 소비 N일차 배너 + ⚡ 1초 원터치 즐겨찾기 바
     const favs = getQuickFavorites();
-    let h = `<div class="box" style="padding:10px 12px;margin-bottom:10px">
+    let h = `<div class="box" style="padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <div><div style="font-size:14px;font-weight:700">${gs.streak > 0 ? `🌟 굿 소비 연속 <span class="inc">${gs.streak}일차</span>!` : '🌱 오늘부터 굿 소비 1일차 시작!'}</div>
+        <small class="muted">이번 달 굿 소비 ${gs.goodCount}일 · 충동소비 없음${gs.dailyGoodLimit < Infinity ? ` · 일 ${won(gs.dailyGoodLimit)} 이내` : ''}</small></div>
+      <span class="badge" style="font-size:12px;padding:4px 8px">${gs.todayGood ? '👍 진행중' : '💪 화이팅'}</span>
+    </div>
+    <div class="box" style="padding:10px 12px;margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <small class="muted" style="font-weight:600">⚡ 1초 원터치 기록</small>
         <button type="button" class="chip" id="manageFavBtn" style="padding:3px 9px;font-size:12px">+ 관리</button>
@@ -384,7 +422,8 @@
     for (let dt = new Date(pr.startDate); dt <= pr.endDate; dt.setDate(dt.getDate() + 1)) {
       const ds = Parser.ymd(dt), d = dt.getDate(), w = dt.getDay(), b = byDay[ds];
       const lbl = (getStartDay() > 1 && (d === 1 || ds === pr.start)) ? `${dt.getMonth() + 1}/${d}` : String(d);
-      h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}</div>`;
+      const star = gs.goodMap[ds] ? '<span style="font-size:9px;margin-left:2px" title="굿 소비">🌟</span>' : '';
+      h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}${star}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}</div>`;
     }
     h += '</div>';
     const list = S.txs.filter(t => t.date === selDay);
@@ -483,6 +522,62 @@
       </div>`;
     }
 
+    // 🔍 돈 새는 구멍 · 소비 습관 자동 진단 리포트
+    const insights = [];
+    const impTxs = txs.filter(t => t.mood === 'impulse');
+    if (impTxs.length) {
+      const impSum = impTxs.reduce((a, t) => a + effectiveAmount(t), 0);
+      insights.push(`😅 <b>아까웠던(충동) 소비 ${impTxs.length}건 · ${won(impSum)}</b> — 다음 달엔 이만큼 바로 아낄 수 있어요!`);
+    }
+    const leakTxs = txs.filter(t => /카페|커피|스타벅스|메가커피|컴포즈|빽다방|투썸|이디야|배달|배민|요기요|쿠팡이츠|편의점|gs25|cu|세븐일레븐/i.test(t.memo || ''));
+    if (leakTxs.length >= 2) {
+      const leakSum = leakTxs.reduce((a, t) => a + effectiveAmount(t), 0);
+      const saveYr = Math.round((leakSum / leakTxs.length) * 4 * 12);
+      insights.push(`☕ 카페·배달·편의점에 <b>${leakTxs.length}회 / ${won(leakSum)}</b> 썼어요 — 주 1회만 줄여도 연 <b>${won(saveYr)}</b> 절약!`);
+    }
+    const wknd = { s: 0, d: new Set() }, wkdy = { s: 0, d: new Set() };
+    txs.filter(t => !t.recurringId).forEach(t => {
+      const dw = new Date(t.date + 'T00:00:00').getDay();
+      const target = (dw === 0 || dw === 6) ? wknd : wkdy;
+      target.s += effectiveAmount(t); target.d.add(t.date);
+    });
+    if (wknd.d.size && wkdy.d.size) {
+      const wAvg = wknd.s / wknd.d.size, dAvg = wkdy.s / wkdy.d.size;
+      if (wAvg > dAvg * 1.4) insights.push(`📅 주말 하루 평균 지출(${won(wAvg)})이 평일(${won(dAvg)})보다 <b>${(wAvg / Math.max(1, dAvg)).toFixed(1)}배</b> 많아요`);
+    }
+    const recSum = txs.filter(t => t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
+    if (recSum > 0 && total > 0) {
+      insights.push(`🔁 고정비가 이번 달 지출의 <b>${Math.round(recSum / total * 100)}%</b> (${won(recSum)})를 차지해요`);
+    }
+    if (insights.length) {
+      h += `<div class="box"><h3>🔍 소비 습관 · 돈 새는 구멍 리포트</h3>${insights.map(x => `<div class="tip">${x}</div>`).join('')}</div>`;
+    }
+
+    // 🎯 저축 목표 (위시리스트 / 비상금 게이지)
+    const periodInc = periodTxs(cur).filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
+    const surplus = Math.max(0, periodInc - total);
+    h += `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <h3 style="margin:0">🏦 저축 목표</h3><button type="button" class="chip" id="addGoalBtn">+ 목표 추가</button></div>`;
+    if (!(S.goals || []).length) {
+      h += '<div class="muted" style="font-size:13px">예: 음성으로 "일본 여행 100만원 목표 설정해줘" 또는 [+ 목표 추가]</div>';
+    } else {
+      (S.goals || []).forEach(g => {
+        const saved = +g.saved || 0;
+        const proj = saved + surplus;
+        const pct = Math.min(100, saved / Math.max(1, g.target) * 100);
+        const projPct = Math.min(100, proj / Math.max(1, g.target) * 100);
+        h += `<div class="tx" data-goal="${g.id}" style="padding:8px 0;display:block">
+          <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px">
+            <span>${esc(g.emoji || '🎯')} <b>${esc(g.name)}</b></span>
+            <span><b>${won(saved)}</b> / ${won(g.target)} (${Math.round(pct)}%)</span>
+          </div>
+          <div class="bar"><i style="width:${pct}%"></i></div>
+          ${surplus > 0 ? `<small class="muted">이번 달 흑자(+${won(surplus)}) 반영 시 예상 달성률 <b class="inc">${Math.round(projPct)}%</b></small>` : ''}
+        </div>`;
+      });
+    }
+    h += '</div>';
+
     // 카테고리별 세부 예산
     const cb = S.settings.catBudgets || {};
     const cbEntries = Object.entries(cb).filter(([, v]) => +v > 0);
@@ -515,6 +610,11 @@
     h += `<div class="box"><h3>최근 6개월 지출</h3>${months.map((k, i) => `<div class="row"><span class="l">${k.slice(2)}</span><div class="bar"><i style="width:${vals[i] / mx * 100}%"></i></div><span class="r">${won(vals[i])}</span></div>`).join('')}</div>`;
     el.innerHTML = h;
     $('#editCatBud').onclick = openCatBudgetsModal;
+    $('#addGoalBtn').onclick = () => openGoalForm();
+    el.querySelectorAll('[data-goal]').forEach(x => x.onclick = () => {
+      const g = (S.goals || []).find(item => item.id === x.dataset.goal);
+      if (g) openGoalForm(g);
+    });
     $('#chartSeg').onclick = e => { const b = e.target.closest('[data-ct]'); if (!b) return; S.settings.chartType = b.dataset.ct; save(); renderStats(); };
     el.querySelectorAll('.lg').forEach(x => x.onmouseenter = x.onclick = () => {
       const k = x.dataset.k; const v = by[k];
@@ -704,8 +804,11 @@
       <div class="muted" style="margin:8px 0 4px">지출</div><div class="chips">${EXP_CATS.map(catChip).join('')}</div>
       <div class="muted" style="margin:12px 0 4px">수입</div><div class="chips">${INC_CATS.map(catChip).join('')}</div></div>
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
-    <div class="box"><h3>🎤 음성 입력 예시</h3><p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원으로 설정해줘" / "월급날 25일로 바꿔줘"<br>"월급 들어왔어" (설정한 월급 자동 입력)</p></div>`;
+    <div class="box"><h3>🎤 음성 입력 예시</h3>
+      <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
+      <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>`;
     $('#openAuth').onclick = openAuthModal;
+    $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
     $('#testPayNotif').onclick = openPayAutoTestModal;
     if (hasNativePayAuto) {
@@ -812,6 +915,10 @@
         <button type="button" class="chip dquick" data-off="-2" tabindex="-1">그제</button>
       </div>
 
+      <div class="step-box" id="moodWrap" style="margin-top:12px">
+        <label>소비 만족도 <span class="muted">(선택 · 굿 소비 N일차에 반영)</span></label>
+        <div class="chips" id="fMoodChips">${[['', '보통'], ['good', '👍 잘 씀'], ['impulse', '😅 아까움(충동)']].map(([v, lb]) => `<button type="button" class="chip ${(t.mood || '') === v ? 'on' : ''}" data-md="${v}" tabindex="-1">${lb}</button>`).join('')}</div>
+      </div>
       <div class="step-box" id="splitWrap" style="margin-top:12px">
         <label>🤝 더치페이(N빵) · 정산 차감 <span class="muted">(선택 · 카드 실적은 결제액 유지)</span></label>
         <div class="chips" id="fSplitChips">${[['안 함', 0], ['2명', 2], ['3명', 3], ['4명', 4], ['5명', 5]].map(([lb, n]) => `<button type="button" class="chip ${(t.splitCount || 0) === n && !(n === 0 && t.myShare != null && t.myShare < t.amount) ? 'on' : ''}" data-sp="${n}" tabindex="-1">${lb}</button>`).join('')}</div>
@@ -891,6 +998,7 @@
       renderCatChips();
       renderPayChips();
       $('#payStep').style.display = type === 'expense' ? 'block' : 'none';
+      if ($('#moodWrap')) $('#moodWrap').style.display = type === 'expense' ? 'block' : 'none';
       if ($('#splitWrap')) $('#splitWrap').style.display = type === 'expense' ? 'block' : 'none';
       if (isNew) $('#instWrap').style.display = type === 'expense' ? 'block' : 'none';
     };
@@ -933,6 +1041,12 @@
       }
     };
 
+    let selMood = t.mood || '';
+    $('#fMoodChips').onclick = e => {
+      const b = e.target.closest('[data-md]'); if (!b) return;
+      selMood = b.dataset.md;
+      document.querySelectorAll('#fMoodChips .chip').forEach(x => x.classList.toggle('on', x === b));
+    };
     let selSplit = t.splitCount || 0;
     const updateSplitHint = () => {
       const amt = moneyVal($('#fAmt'));
@@ -1132,8 +1246,10 @@
         const msVal = type === 'expense' ? moneyVal($('#fMyShare')) : 0;
         const myShare = (msVal > 0 && msVal < amt) ? msVal : undefined;
         const splitCount = (myShare != null && selSplit >= 2) ? selSplit : undefined;
-        Object.assign(t, { type, amount: amt, date: $('#fDate').value, category: selCat, memo: $('#fMemo').value.trim() || selCat, cardId, payment, myShare, splitCount });
+        const mood = (type === 'expense' && selMood) ? selMood : undefined;
+        Object.assign(t, { type, amount: amt, date: $('#fDate').value, category: selCat, memo: $('#fMemo').value.trim() || selCat, cardId, payment, myShare, splitCount, mood });
         if (myShare == null) { delete t.myShare; delete t.splitCount; }
+        if (!mood) delete t.mood;
         if (isNew) S.txs.push(t);
         save(); selDay = t.date; const d = new Date(t.date); cur = new Date(d.getFullYear(), d.getMonth(), 1);
         closeModal(); render(); toast('저장됐어요');
@@ -1340,6 +1456,7 @@
       const cardStr = c ? `${c.emoji || '💳'}${esc(c.nickname || c.name)}` : (p.payment === 'cash' ? '💵현금' : '');
       const recStr = p.isRecurring ? ` · <b>🔁매달(${p.recurringDayMode === 'cardPayDay' ? '카드결제일' : ((p.recurringDay >= 31 ? '말일' : p.recurringDay + '일'))})</b>` : '';
       const splitStr = (p.myShare != null && p.myShare < p.amount) ? ` · <b>🤝${p.splitCount ? p.splitCount + '빵 ' : '정산 '}내 몫 ${won(p.myShare)}</b>` : '';
+      const moodStr = p.mood === 'impulse' ? ' · <b class="exp">😅아까움</b>' : (p.mood === 'good' ? ' · <b class="inc">👍잘씀</b>' : '');
       let instStr = '';
       if (p.installment > 1) {
         if (p.interestMode && p.interestMode !== 'free') {
@@ -1349,7 +1466,7 @@
           instStr = ` · <b>${p.installment}개월무이자</b>`;
         }
       }
-      return `<b>${p.date.slice(5)}</b> · ${ICON[p.category] || '🏷️'} <b>${esc(p.category)}</b>${cardStr ? ' · ' + cardStr : ''}${recStr}${splitStr}${instStr} · <b class="${p.type === 'income' ? 'inc' : 'exp'}">${p.type === 'income' ? '+' : '-'}${won(p.amount)}</b> · "${esc(p.memo)}"`;
+      return `<b>${p.date.slice(5)}</b> · ${ICON[p.category] || '🏷️'} <b>${esc(p.category)}</b>${cardStr ? ' · ' + cardStr : ''}${recStr}${splitStr}${moodStr}${instStr} · <b class="${p.type === 'income' ? 'inc' : 'exp'}">${p.type === 'income' ? '+' : '-'}${won(p.amount)}</b> · "${esc(p.memo)}"`;
     }
 
     function updatePreview(txt) {
@@ -1363,6 +1480,7 @@
         if (cmd.kind === 'setMonthStartDay') el.innerHTML = `⚙️ <b>명령 인식:</b> 월 시작일(월급날)을 <b>매월 ${cmd.day}일</b>로 설정`;
         else if (cmd.kind === 'setCatBudget') el.innerHTML = `🎯 <b>명령 인식:</b> ${ICON[cmd.category] || ''} <b>${esc(cmd.category)} 예산</b>을 <b>${won(cmd.amount)}</b>으로 설정`;
         else if (cmd.kind === 'setBudget') el.innerHTML = `🎯 <b>명령 인식:</b> <b>월 전체 예산</b>을 <b>${won(cmd.amount)}</b>으로 설정`;
+        else if (cmd.kind === 'addGoal') el.innerHTML = `🏦 <b>명령 인식:</b> 저축 목표 <b>"${esc(cmd.name)}" (${won(cmd.target)})</b> 추가`;
         return;
       }
       const list = parseCurrentList(txt);
@@ -1527,6 +1645,12 @@
         save(); render();
         return toast(`🎯 이번 달 예산을 ${won(cmd.amount)}으로 설정했어요 ✨`);
       }
+      if (cmd.kind === 'addGoal') {
+        S.goals ||= [];
+        S.goals.push({ id: uid(), name: cmd.name, target: cmd.target, saved: 0, emoji: '🎯' });
+        save(); render();
+        return toast(`🏦 저축 목표 "${cmd.name}" (${won(cmd.target)})을 추가했어요 ✨`);
+      }
     }
     const list = Parser.parseTransactions(text, { cards: S.cards, salary: S.settings.salary, now: nowKST(), defaultCardId: (S.cards.find(c => c.isDefault) || {}).id, keywords: S.keywords, incomeCats: incomeCatNames() });
     const valid = list.filter(x => x.ok);
@@ -1574,6 +1698,7 @@
       } else {
         const tx = { id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment };
         if (p.myShare != null && p.myShare < p.amount) { tx.myShare = p.myShare; if (p.splitCount) tx.splitCount = p.splitCount; }
+        if (p.mood) tx.mood = p.mood;
         S.txs.push(tx);
         addedIds.push(tx.id);
         lastDate = tx.date;
@@ -2052,6 +2177,151 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') drain(); });
   }
 
+  function openGoalForm(g) {
+    const isNew = !g;
+    g = g || { id: uid(), name: '', target: 0, saved: 0, emoji: '🎯' };
+    const emojis = ['🎯', '✈️', '🏠', '🚗', '💰', '📱', '💍', '🎓'];
+    openModal(`<h3 style="margin-top:0">${isNew ? '🏦 저축 목표 추가' : '🏦 저축 목표 수정'}</h3>
+      <div class="chips" id="gEmoji">${emojis.map(e => `<button type="button" class="chip ${e === g.emoji ? 'on' : ''}" data-e="${e}">${e}</button>`).join('')}</div>
+      <label>목표 이름</label><input id="gName" value="${esc(g.name)}" placeholder="예: 일본 여행, 비상금, 맥북">
+      <label>목표 금액</label><div class="amt-box"><input id="gTarget" type="text" inputmode="numeric" value="${fmtMoney(g.target)}" placeholder="0"><span class="unit">원</span></div>
+      <label>현재까지 모은 금액</label><div class="amt-box"><input id="gSaved" type="text" inputmode="numeric" value="${fmtMoney(g.saved)}" placeholder="0"><span class="unit">원</span></div>
+      <div class="btns">${isNew ? '' : '<button type="button" class="btn red" id="gDel">삭제</button>'}<button type="button" class="btn gray" id="gCancel">취소</button><button type="button" class="btn" id="gSave">저장</button></div>`);
+    bindMoneyInput($('#gTarget'));
+    bindMoneyInput($('#gSaved'));
+    let selE = g.emoji || '🎯';
+    $('#gEmoji').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; selE = b.dataset.e; document.querySelectorAll('#gEmoji .chip').forEach(x => x.classList.toggle('on', x === b)); };
+    $('#gCancel').onclick = closeModal;
+    if (!isNew) $('#gDel').onclick = () => { S.goals = (S.goals || []).filter(x => x.id !== g.id); save(); closeModal(); render(); toast('목표를 삭제했어요'); };
+    $('#gSave').onclick = () => {
+      const name = $('#gName').value.trim(), target = moneyVal($('#gTarget')), saved = moneyVal($('#gSaved'));
+      if (!name || !(target > 0)) return toast('목표 이름과 금액을 입력해 주세요');
+      Object.assign(g, { name, target, saved, emoji: selE });
+      if (isNew) { S.goals ||= []; S.goals.push(g); }
+      save(); closeModal(); render(); toast('저축 목표를 저장했어요 🏦');
+    };
+  }
+
+  // ---------- 🎤 첫 실행 "따라 말하기" 음성 온보딩 (스킵 가능 · 연습 모드) ----------
+  function openVoiceOnboarding(force) {
+    if (!force && S.settings.onboarded) return;
+    const steps = [
+      {
+        title: '1/3 · 한 문장에 여러 건 말하기',
+        desc: '여러 지출을 한 번에 말해도 자동으로 따로따로 쪼개서 기록해요.',
+        phrase: '떡볶이 만원 현금으로 먹고 카페 오천원 썼어',
+        check: txt => {
+          const list = Parser.parseTransactions(txt, { cards: S.cards, now: nowKST() }).filter(x => x.ok);
+          if (list.length >= 2) return { ok: true, html: `✅ <b>${list.length}건 자동 분리 성공!</b><br>` + list.map((p, i) => `${i + 1}. ${esc(p.memo)} · -${won(p.amount)} (${p.payment === 'cash' ? '💵현금' : '💳카드'})`).join('<br>') };
+          if (list.length === 1) return { ok: true, html: `✅ <b>인식 성공!</b> ${esc(list[0].memo)} · -${won(list[0].amount)}` };
+          return { ok: false, html: `👂 인식된 말: "${esc(txt)}"` };
+        }
+      },
+      {
+        title: '2/3 · 틀려도 바로 말바꾸기 정정',
+        desc: '잘못 말하거나 잘못 인식되면 "~가 아니라 ~"라고 이어 말하면 즉시 고쳐져요.',
+        phrase: '커피 만원이 아니라 오천원',
+        check: txt => {
+          const p = Parser.parseTransaction(txt, { cards: S.cards, now: nowKST() });
+          if (p.ok) return { ok: true, html: `✅ <b>실시간 정정 성공!</b> ${esc(p.memo)} · <b>-${won(p.amount)}</b>` };
+          return { ok: false, html: `👂 인식된 말: "${esc(txt)}"` };
+        }
+      },
+      {
+        title: '3/3 · 예산·고정비·N빵도 말로 끝!',
+        desc: '예산 설정, 매달 고정비, N빵 정산까지 모두 음성으로 가능해요.',
+        phrase: '식비 예산 50만원으로 설정해줘',
+        check: txt => {
+          const cmd = Parser.parseVoiceCommand(txt, { expenseCats: EXP_CATS });
+          if (cmd && cmd.kind === 'setCatBudget') return { ok: true, html: `✅ <b>명령 인식 성공!</b> 🎯 ${esc(cmd.category)} 예산 <b>${won(cmd.amount)}</b> 설정` };
+          if (cmd && cmd.kind === 'setBudget') return { ok: true, html: `✅ <b>명령 인식 성공!</b> 🎯 월 예산 <b>${won(cmd.amount)}</b> 설정` };
+          const p = Parser.parseTransaction(txt, { cards: S.cards, now: nowKST() });
+          if (p.ok) return { ok: true, html: `✅ <b>인식 성공!</b> ${esc(p.memo)} · -${won(p.amount)}` };
+          return { ok: false, html: `👂 인식된 말: "${esc(txt)}"` };
+        }
+      }
+    ];
+
+    let idx = 0, obRec = null;
+    const stopObSpeech = () => {
+      if (obRec) { try { obRec.stop(); } catch (e) {} obRec = null; }
+      const ns = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSpeech;
+      if (ns) { ns.stop().catch(() => {}); if (ns.removeAllListeners) ns.removeAllListeners().catch(() => {}); }
+    };
+    const finishOnboarding = () => {
+      stopObSpeech();
+      S.settings.onboarded = true; save();
+      closeModal();
+    };
+
+    const renderStep = () => {
+      stopObSpeech();
+      const st = steps[idx];
+      openModal(`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span class="badge" style="margin:0">🎤 음성 체험 (실제 저장 안 됨)</span>
+          <button type="button" class="chip" id="obSkip">건너뛰기</button>
+        </div>
+        <h3 style="margin:4px 0 6px">${st.title}</h3>
+        <p class="muted" style="margin:0 0 12px">${st.desc}</p>
+        <div class="box" style="background:var(--surface2);box-shadow:none;text-align:center;padding:14px">
+          <small class="muted">아래 문장을 따라 말해 보세요</small>
+          <div style="font-size:16px;font-weight:700;margin-top:6px;color:var(--accent)">"${st.phrase}"</div>
+        </div>
+        <div class="btns" style="margin:10px 0">
+          <button type="button" class="btn" id="obMic">🎤 눌러서 따라 말하기</button>
+          <button type="button" class="btn gray" id="obSim">✨ 예시로 테스트</button>
+        </div>
+        <div id="obRes" class="note" style="min-height:42px">마이크를 눌러 인식이 잘 되는지 바로 확인해 보세요!</div>
+        <div class="btns" style="margin-top:12px">
+          ${idx > 0 ? '<button type="button" class="btn gray" id="obPrev">← 이전</button>' : ''}
+          <button type="button" class="btn" id="obNext">${idx < steps.length - 1 ? '다음 →' : '가계부 시작하기 ✨'}</button>
+        </div>`);
+
+      const applyResult = txt => {
+        const box = $('#obRes'); if (!box) return;
+        const r = st.check(txt);
+        box.innerHTML = r.html;
+        if (r.ok) box.style.borderColor = 'var(--inc)';
+      };
+
+      $('#obSkip').onclick = finishOnboarding;
+      $('#obNext').onclick = () => { if (idx < steps.length - 1) { idx++; renderStep(); } else finishOnboarding(); };
+      if ($('#obPrev')) $('#obPrev').onclick = () => { idx--; renderStep(); };
+      $('#obSim').onclick = () => { stopObSpeech(); applyResult(st.phrase); };
+      $('#obMic').onclick = () => {
+        const btn = $('#obMic');
+        if (obRec) { stopObSpeech(); btn.textContent = '🎤 눌러서 따라 말하기'; return; }
+        const ns = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSpeech;
+        btn.textContent = '🔴 듣고 있어요... (다시 누르면 중지)';
+        $('#obRes').textContent = '👂 말씀하시면 바로 인식 결과가 표시돼요...';
+        if (ns) {
+          let acc = '';
+          ns.addListener('partial', ev => { if (ev.text) applyResult((acc + ' ' + ev.text).trim()); });
+          ns.addListener('segment', ev => { if (ev.text) { acc = (acc + ' ' + ev.text).trim(); applyResult(acc); } });
+          ns.start({ lang: 'ko-KR' }).catch(() => { $('#obRes').textContent = '마이크를 시작할 수 없어요. [✨ 예시로 테스트]를 눌러보세요!'; });
+          obRec = { stop: () => ns.stop().catch(() => {}) };
+          return;
+        }
+        if (SR) {
+          const r = obRec = new SR();
+          r.lang = 'ko-KR'; r.continuous = false; r.interimResults = true;
+          r.onresult = e => {
+            let txt = '';
+            for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+            if (txt.trim()) applyResult(txt.trim());
+          };
+          r.onerror = () => { $('#obRes').textContent = '마이크 권한이 없거나 조용해요. [✨ 예시로 테스트]로도 체험할 수 있어요!'; };
+          r.onend = () => { obRec = null; const b = $('#obMic'); if (b) b.textContent = '🎤 눌러서 따라 말하기'; };
+          try { r.start(); } catch (e) {}
+        } else {
+          $('#obRes').textContent = '이 브라우저는 웹 음성 API를 지원하지 않아요. [✨ 예시로 테스트]를 눌러보세요!';
+          btn.textContent = '🎤 눌러서 따라 말하기';
+        }
+      };
+    };
+    renderStep();
+  }
+
   $('#authBtn').onclick = openAuthModal;
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
@@ -2060,4 +2330,5 @@
   $('#prevM').onclick = () => { cur.setMonth(cur.getMonth() - 1); render(); };
   $('#nextM').onclick = () => { cur.setMonth(cur.getMonth() + 1); render(); };
   render();
+  if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 350);
 })();
