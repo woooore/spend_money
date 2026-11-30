@@ -1,4 +1,5 @@
 (() => {
+  const APP_VERSION = 'v1130.1';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
@@ -806,7 +807,8 @@
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3>
       <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
-      <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>`;
+      <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>
+    <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">얼마썼니 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
