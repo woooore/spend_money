@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1201.1';
+  const APP_VERSION = 'v1201.2';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
@@ -2328,14 +2328,86 @@
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
 
-  // ---------- 종이 넘김(다이어리) 전환 애니메이션 & 좌우 스와이프 ----------
+  // ---------- 대각선 종이 말림(Page Curl) & 실시간 손가락 슬라이드 전환 ----------
   const TAB_ORDER = ['calendar', 'list', 'stats', 'cards', 'settings'];
-  let turnCleanupTimer = null;
+  let curlAnimId = null;
 
-  function clearPageTurnClasses() {
-    document.querySelectorAll('main > .page-ghost').forEach(g => g.remove());
-    document.querySelectorAll('.tab').forEach(t => t.classList.remove('turn-in-next', 'turn-in-prev'));
+  function destroyCurlStage() {
+    cancelAnimationFrame(curlAnimId);
+    curlAnimId = null;
+    document.querySelectorAll('main > .curl-stage').forEach(el => el.remove());
+    document.querySelectorAll('.tab').forEach(el => { el.style.visibility = ''; });
     $('#monthTitle')?.classList.remove('hdr-flip-next', 'hdr-flip-prev');
+  }
+
+  // q: 0(윗장 완전히 덮임) ~ 1(윗장이 우하단부터 대각선으로 완전히 말려 넘어감)
+  function renderCurlFrame(stageObj, q, dir, progress) {
+    const cq = Math.max(0, Math.min(1, q));
+    const t = 100 - cq * 108; // 상단 접힘선 X%
+    const b = 100 - cq * 142; // 하단 접힘선 X% (아래쪽 모서리가 먼저 대각선으로 들림)
+    const wave = Math.sin(Math.PI * cq);
+    const fw = wave * 18;     // 말려 올라간 반투명 종이 뒷면 폭(%)
+    const sw = wave * 13;     // 아래 페이지에 드리우는 대각선 그림자 폭(%)
+
+    stageObj.top.style.clipPath = `polygon(0% 0%, ${t}% 0%, ${b}% 100%, 0% 100%)`;
+    // 중간까지 슬라이드할 때 윗장이 살짝 반투명해지며 뒷장이 은은하게 비침
+    stageObj.top.style.opacity = String(dir >= 0 ? (1 - cq * 0.36) : (1 - (1 - cq) * 0.25));
+    stageObj.bottom.style.opacity = String(0.58 + 0.42 * Math.min(1, progress * 1.35));
+
+    stageObj.flap.style.clipPath = `polygon(${t - fw}% 0%, ${t}% 0%, ${b}% 100%, ${b - fw * 1.28}% 100%)`;
+    stageObj.flap.style.opacity = String(wave * 0.94);
+
+    stageObj.shadow.style.clipPath = `polygon(${t}% 0%, ${t + sw}% 0%, ${b + sw * 1.3}% 100%, ${b}% 100%)`;
+    stageObj.shadow.style.opacity = String(wave * 0.9);
+  }
+
+  function createCurlStage(oldHtml, newHtml, dir) {
+    const mainEl = $('main');
+    const act = $('.tab.active');
+    if (!mainEl || !act) return null;
+    const h = Math.max(mainEl.offsetHeight, act.offsetHeight, 360);
+    act.style.visibility = 'hidden';
+
+    const stage = document.createElement('div');
+    stage.className = 'curl-stage';
+    stage.style.minHeight = h + 'px';
+
+    const bottom = document.createElement('div');
+    bottom.className = 'curl-layer curl-bottom';
+    bottom.innerHTML = dir >= 0 ? newHtml : oldHtml;
+
+    const shadow = document.createElement('div');
+    shadow.className = 'curl-shadow';
+
+    const top = document.createElement('div');
+    top.className = 'curl-layer curl-top';
+    top.innerHTML = dir >= 0 ? oldHtml : newHtml;
+
+    const flap = document.createElement('div');
+    flap.className = 'curl-flap';
+
+    stage.append(bottom, shadow, top, flap);
+    mainEl.appendChild(stage);
+    return { stage, bottom, top, flap, shadow };
+  }
+
+  function animateCurlProgress(stageObj, dir, fromP, toP, durationMs, onDone) {
+    cancelAnimationFrame(curlAnimId);
+    const start = performance.now();
+    const step = now => {
+      const u = Math.min(1, (now - start) / Math.max(1, durationMs));
+      const eased = 1 - Math.pow(1 - u, 3);
+      const p = fromP + (toP - fromP) * eased;
+      const q = dir >= 0 ? p : (1 - p);
+      renderCurlFrame(stageObj, q, dir, p);
+      if (u < 1) {
+        curlAnimId = requestAnimationFrame(step);
+      } else {
+        curlAnimId = null;
+        if (onDone) onDone();
+      }
+    };
+    curlAnimId = requestAnimationFrame(step);
   }
 
   function runWithPageTurn(dir, mutateAndRender, flipHeader = false) {
@@ -2345,29 +2417,19 @@
       mutateAndRender();
       return;
     }
-    clearTimeout(turnCleanupTimer);
-    clearPageTurnClasses();
-
-    const ghost = document.createElement('div');
-    ghost.className = 'page-ghost ' + (dir >= 0 ? 'turn-out-next' : 'turn-out-prev');
-    ghost.innerHTML = oldTab.innerHTML;
-    mainEl.appendChild(ghost);
-
+    destroyCurlStage();
+    const oldHtml = oldTab.innerHTML;
     mutateAndRender();
-
     const newTab = $('.tab.active');
-    if (newTab) {
-      void newTab.offsetWidth;
-      newTab.classList.add(dir >= 0 ? 'turn-in-next' : 'turn-in-prev');
-    }
+    const newHtml = newTab ? newTab.innerHTML : '';
+    const stageObj = createCurlStage(oldHtml, newHtml, dir);
+    if (!stageObj) return;
+
     if (flipHeader) {
       const mt = $('#monthTitle');
-      if (mt) {
-        void mt.offsetWidth;
-        mt.classList.add(dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev');
-      }
+      if (mt) { void mt.offsetWidth; mt.classList.add(dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
     }
-    turnCleanupTimer = setTimeout(clearPageTurnClasses, 390);
+    animateCurlProgress(stageObj, dir, 0, 1, 380, destroyCurlStage);
   }
 
   function shiftMonth(delta) {
@@ -2388,34 +2450,117 @@
     }, false);
   }
 
-  // 모바일/터치 좌우 스와이프 제스처 (달력 위에서는 이전/다음 달, 다른 곳에서는 탭 전환)
+  // 휴대폰 터치 + PC 마우스 실시간 드래그 슬라이드 (중간에서 멈추면 반투명 대각선 컬 유지!)
   (() => {
     const mainEl = $('main');
     if (!mainEl) return;
-    let sx = 0, sy = 0, inCal = false, tracking = false;
-    mainEl.addEventListener('touchstart', e => {
-      if (e.touches.length !== 1) { tracking = false; return; }
-      const tg = e.target;
-      if (tg.closest('input, textarea, select, .chips')) { tracking = false; return; }
-      sx = e.touches[0].clientX;
-      sy = e.touches[0].clientY;
-      inCal = !!tg.closest('.cal');
-      tracking = true;
-    }, { passive: true });
-    mainEl.addEventListener('touchend', e => {
-      if (!tracking || !e.changedTouches.length) return;
-      tracking = false;
-      const dx = e.changedTouches[0].clientX - sx;
-      const dy = e.changedTouches[0].clientY - sy;
-      if (Math.abs(dx) < 56 || Math.abs(dy) > Math.abs(dx) * 0.65) return;
-      if (tab === 'calendar' && inCal) {
-        shiftMonth(dx < 0 ? 1 : -1);
-      } else {
-        const idx = TAB_ORDER.indexOf(tab);
-        const nextIdx = idx + (dx < 0 ? 1 : -1);
-        if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) switchTab(TAB_ORDER[nextIdx]);
+    let state = null, suppressClickUntil = 0;
+    mainEl.addEventListener('click', e => {
+      if (performance.now() < suppressClickUntil) { e.stopPropagation(); e.preventDefault(); }
+    }, true);
+
+    const getPoint = e => (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+
+    const startTrack = e => {
+      if (e.type === 'mousedown' && e.button !== 0) return;
+      if (e.touches && e.touches.length !== 1) return;
+      if (e.target.closest('input, textarea, select, button, .chips, a')) return;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const pt = getPoint(e);
+      state = {
+        sx: pt.clientX, sy: pt.clientY, lastX: pt.clientX, lastT: performance.now(), vx: 0,
+        dragging: false, aborted: false, dir: 0, mode: tab === 'calendar' ? 'month' : 'tab',
+        savedTime: cur.getTime(), savedTab: tab, oldHtml: '', stageObj: null
+      };
+    };
+
+    const moveTrack = e => {
+      if (!state || state.aborted) return;
+      const pt = getPoint(e);
+      const dx = pt.clientX - state.sx;
+      const dy = pt.clientY - state.sy;
+
+      if (!state.dragging) {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { state.aborted = true; return; }
+        if (Math.abs(dx) < 14 || Math.abs(dx) < Math.abs(dy) * 1.15) return;
+
+        const dir = dx < 0 ? 1 : -1;
+        if (state.mode === 'tab') {
+          const nextIdx = TAB_ORDER.indexOf(state.savedTab) + dir;
+          if (nextIdx < 0 || nextIdx >= TAB_ORDER.length) { state.aborted = true; return; }
+        }
+        destroyCurlStage();
+        const oldTab = $('.tab.active');
+        state.oldHtml = oldTab ? oldTab.innerHTML : '';
+        state.dir = dir;
+        state.dragging = true;
+
+        // 목표 달/탭을 아래에 미리 렌더링
+        if (state.mode === 'month') {
+          cur = new Date(state.savedTime);
+          cur.setMonth(cur.getMonth() + dir);
+        } else {
+          tab = TAB_ORDER[TAB_ORDER.indexOf(state.savedTab) + dir];
+        }
+        render();
+        const newTab = $('.tab.active');
+        state.stageObj = createCurlStage(state.oldHtml, newTab ? newTab.innerHTML : '', dir);
       }
-    }, { passive: true });
+
+      if (state.dragging && state.stageObj) {
+        if (e.cancelable) e.preventDefault();
+        const now = performance.now();
+        const dt = Math.max(1, now - state.lastT);
+        state.vx = (pt.clientX - state.lastX) / dt;
+        state.lastX = pt.clientX; state.lastT = now;
+
+        const w = Math.max(240, mainEl.clientWidth * 0.82);
+        // 반대 방향으로 되돌리면 progress가 0까지 줄어듦
+        const rawP = (state.dir === 1 ? -dx : dx) / w;
+        const p = Math.max(0, Math.min(0.98, rawP));
+        state.progress = p;
+        const q = state.dir >= 0 ? p : (1 - p);
+        renderCurlFrame(state.stageObj, q, state.dir, p);
+      }
+    };
+
+    const endTrack = () => {
+      if (!state) return;
+      const st = state;
+      state = null;
+      if (!st.dragging || !st.stageObj) return;
+      suppressClickUntil = performance.now() + 180;
+
+      const p = st.progress || 0;
+      const flickCommit = (st.dir === 1 && st.vx < -0.35) || (st.dir === -1 && st.vx > 0.35);
+      const shouldCommit = p >= 0.28 || (p >= 0.08 && flickCommit);
+
+      if (shouldCommit) {
+        if (st.mode === 'month') {
+          const mt = $('#monthTitle');
+          if (mt) { void mt.offsetWidth; mt.classList.add(st.dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
+        }
+        const remMs = Math.max(140, Math.round((1 - p) * 300));
+        animateCurlProgress(st.stageObj, st.dir, p, 1, remMs, destroyCurlStage);
+      } else {
+        // 중간에서 놓거나 되돌리면 다시 원래 페이지로 부드럽게 펴짐
+        const backMs = Math.max(130, Math.round(p * 260));
+        animateCurlProgress(st.stageObj, st.dir, p, 0, backMs, () => {
+          cur = new Date(st.savedTime);
+          tab = st.savedTab;
+          destroyCurlStage();
+          render();
+        });
+      }
+    };
+
+    mainEl.addEventListener('touchstart', startTrack, { passive: true });
+    mainEl.addEventListener('touchmove', moveTrack, { passive: false });
+    mainEl.addEventListener('touchend', endTrack, { passive: true });
+    mainEl.addEventListener('touchcancel', endTrack, { passive: true });
+    mainEl.addEventListener('mousedown', startTrack);
+    window.addEventListener('mousemove', moveTrack);
+    window.addEventListener('mouseup', endTrack);
   })();
 
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
