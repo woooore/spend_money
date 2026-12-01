@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1130.1';
+  const APP_VERSION = 'v1201.1';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
@@ -2328,9 +2328,99 @@
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
 
-  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
-  $('#prevM').onclick = () => { cur.setMonth(cur.getMonth() - 1); render(); };
-  $('#nextM').onclick = () => { cur.setMonth(cur.getMonth() + 1); render(); };
+  // ---------- 종이 넘김(다이어리) 전환 애니메이션 & 좌우 스와이프 ----------
+  const TAB_ORDER = ['calendar', 'list', 'stats', 'cards', 'settings'];
+  let turnCleanupTimer = null;
+
+  function clearPageTurnClasses() {
+    document.querySelectorAll('main > .page-ghost').forEach(g => g.remove());
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('turn-in-next', 'turn-in-prev'));
+    $('#monthTitle')?.classList.remove('hdr-flip-next', 'hdr-flip-prev');
+  }
+
+  function runWithPageTurn(dir, mutateAndRender, flipHeader = false) {
+    const mainEl = $('main');
+    const oldTab = $('.tab.active');
+    if (!mainEl || !oldTab || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      mutateAndRender();
+      return;
+    }
+    clearTimeout(turnCleanupTimer);
+    clearPageTurnClasses();
+
+    const ghost = document.createElement('div');
+    ghost.className = 'page-ghost ' + (dir >= 0 ? 'turn-out-next' : 'turn-out-prev');
+    ghost.innerHTML = oldTab.innerHTML;
+    mainEl.appendChild(ghost);
+
+    mutateAndRender();
+
+    const newTab = $('.tab.active');
+    if (newTab) {
+      void newTab.offsetWidth;
+      newTab.classList.add(dir >= 0 ? 'turn-in-next' : 'turn-in-prev');
+    }
+    if (flipHeader) {
+      const mt = $('#monthTitle');
+      if (mt) {
+        void mt.offsetWidth;
+        mt.classList.add(dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev');
+      }
+    }
+    turnCleanupTimer = setTimeout(clearPageTurnClasses, 390);
+  }
+
+  function shiftMonth(delta) {
+    runWithPageTurn(delta, () => {
+      cur.setMonth(cur.getMonth() + delta);
+      render();
+    }, true);
+  }
+
+  function switchTab(nextTab) {
+    if (!nextTab || nextTab === tab) return;
+    const oldIdx = TAB_ORDER.indexOf(tab);
+    const newIdx = TAB_ORDER.indexOf(nextTab);
+    const dir = newIdx >= oldIdx ? 1 : -1;
+    runWithPageTurn(dir, () => {
+      tab = nextTab;
+      render();
+    }, false);
+  }
+
+  // 모바일/터치 좌우 스와이프 제스처 (달력 위에서는 이전/다음 달, 다른 곳에서는 탭 전환)
+  (() => {
+    const mainEl = $('main');
+    if (!mainEl) return;
+    let sx = 0, sy = 0, inCal = false, tracking = false;
+    mainEl.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1) { tracking = false; return; }
+      const tg = e.target;
+      if (tg.closest('input, textarea, select, .chips')) { tracking = false; return; }
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      inCal = !!tg.closest('.cal');
+      tracking = true;
+    }, { passive: true });
+    mainEl.addEventListener('touchend', e => {
+      if (!tracking || !e.changedTouches.length) return;
+      tracking = false;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) < 56 || Math.abs(dy) > Math.abs(dx) * 0.65) return;
+      if (tab === 'calendar' && inCal) {
+        shiftMonth(dx < 0 ? 1 : -1);
+      } else {
+        const idx = TAB_ORDER.indexOf(tab);
+        const nextIdx = idx + (dx < 0 ? 1 : -1);
+        if (nextIdx >= 0 && nextIdx < TAB_ORDER.length) switchTab(TAB_ORDER[nextIdx]);
+      }
+    }, { passive: true });
+  })();
+
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+  $('#prevM').onclick = () => shiftMonth(-1);
+  $('#nextM').onclick = () => shiftMonth(1);
   render();
   if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 350);
 })();
