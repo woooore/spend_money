@@ -114,14 +114,14 @@ main input,main textarea,main select{user-select:text}
 
 /* ── 하단 내비 / 버튼 (안드로이드 하단 홈/백 버튼 바로 위 바닥 밀착) ── */
 nav{position:fixed;bottom:0;left:0;right:0;max-width:720px;margin:auto;display:flex;gap:2px;
-  background:var(--surface);border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -2px 14px rgba(40,20,28,.07);z-index:6;
-  padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px))}
+  background:var(--surface);border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -2px 14px rgba(40,20,28,.07);z-index:6;
+  padding:5px 6px 6px}
 nav button{flex:1;border:0;background:none;padding:7px 0 6px;cursor:pointer;color:var(--sub);border-radius:14px;font-family:inherit;
   display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:500;transition:transform .12s ease,background-color .15s ease,color .15s ease}
 nav button:active{transform:scale(.93)}
 nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav button.on{color:var(--accent);background:var(--accent-soft)}
-#fabBar{position:fixed;bottom:calc(68px + env(safe-area-inset-bottom,0px));left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:8px;z-index:7}
+#fabBar{position:fixed;bottom:66px;left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:8px;z-index:7}
 #micBtn,#photoBtn,#addBtn{flex:1;height:44px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--txt);cursor:pointer;box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;gap:6px;font-family:inherit;font-size:13px;font-weight:600;transition:transform .12s ease}
 #micBtn svg,#photoBtn svg,#addBtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #micBtn{background:var(--accent);color:var(--accent-ink);border-color:transparent}
