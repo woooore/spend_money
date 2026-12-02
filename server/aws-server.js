@@ -9,8 +9,10 @@ const makeId = () => crypto.randomBytes(16).toString('hex');
 
 const PORT = +(process.env.PORT || 3400);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
+const WWW_DIR = path.resolve(process.env.WWW_DIR || path.join(__dirname, '..', 'www'));
 const DB_FILE = path.join(DATA_DIR, 'malkok-db.json');
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -393,6 +395,18 @@ const server = http.createServer(async (req, res) => {
         if (r.status === 400 || r.status === 401 || r.status === 403) break;
       }
       return sendJson(res, { error: lastErr }, 502);
+    }
+
+    // 7. 정적 웹앱(PWA) 서빙 — 아이폰 Safari에서 바로 열어 '홈 화면에 추가' 가능
+    if (req.method === 'GET' && !p.startsWith('/api/')) {
+      const reqRel = (p === '/' || p === '') ? '/index.html' : p;
+      const safePath = path.normalize(path.join(WWW_DIR, reqRel));
+      if (safePath.startsWith(WWW_DIR) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
+        const ext = path.extname(safePath).toLowerCase();
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+        fs.createReadStream(safePath).pipe(res);
+        return;
+      }
     }
 
     sendJson(res, { error: 'Not Found' }, 404);

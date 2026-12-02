@@ -1,0 +1,16 @@
+{
+  "name": "말콕 - 말로 콕 집어서 기록",
+  "short_name": "말콕",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fbf7f4",
+  "theme_color": "#f0627f",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "256x256",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1202.6';
+  const APP_VERSION = 'v1202.7';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
