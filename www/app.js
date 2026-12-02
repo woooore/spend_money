@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1201.2';
+  const APP_VERSION = 'v1202.1';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
@@ -128,6 +128,7 @@
   let selDay = Parser.ymd(new Date());
   let tab = 'calendar';
   let query = '';
+  let memberFilter = 'all'; // 가족 연동 시 'all' 또는 특정 구성원 userId
 
   function load() {
     try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) {}
@@ -161,10 +162,36 @@
     return data;
   }
   let syncTimer = null;
+  function getSharedPayload() {
+    return { txs: S.txs || [], recurring: S.recurring || [], recurringSkips: S.recurringSkips || [], goals: S.goals || [] };
+  }
   function scheduleSync() {
     if (!AUTH.token || !getServerUrl()) return;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) }).catch(() => {}), 500);
+    syncTimer = setTimeout(() => {
+      // 개인 설정/카드/즐겨찾기 등은 개인 DB에 독립 저장
+      apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) }).catch(() => {});
+      // 가족 방에 연동 중이면 공동 내역(txs·고정비·목표)만 가족 방에 동기화
+      if (S.family && !S.family.isLocal && S.family.id) {
+        apiFetch('/api/family/data', { method: 'PUT', body: JSON.stringify({ sharedData: getSharedPayload() }) }).catch(() => {});
+      }
+    }, 500);
+  }
+  const getFamilyMembers = () => (S.family && Array.isArray(S.family.members)) ? S.family.members : [];
+  const getDefaultMember = () => {
+    if (!S.family || !S.family.me) return null;
+    return S.family.me;
+  };
+  function stampMember(tx, override) {
+    const m = (override && override.memberName)
+      ? { userId: override.memberId, displayName: override.memberName, emoji: override.memberEmoji }
+      : getDefaultMember();
+    if (m && m.displayName) {
+      tx.memberId = m.userId;
+      tx.memberName = m.displayName;
+      tx.memberEmoji = m.emoji || '👤';
+    }
+    return tx;
   }
   const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); scheduleSync(); };
   const mKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
@@ -183,7 +210,7 @@
   }
   const periodTxs = baseDate => {
     const r = periodRange(baseDate);
-    return S.txs.filter(t => t.date >= r.start && t.date <= r.end);
+    return S.txs.filter(t => t.date >= r.start && t.date <= r.end && (memberFilter === 'all' || t.memberId === memberFilter));
   };
   const monthTxs = k => {
     const [y, m] = k.split('-').map(Number);
@@ -317,6 +344,29 @@
       dBar.innerHTML = '';
     }
 
+    // 👨‍👩‍👧 가족 구성원 필터 바 (2명 이상일 때만 표시)
+    let fBar = $('#familyBar');
+    if (!fBar) {
+      fBar = document.createElement('div');
+      fBar.id = 'familyBar';
+      dBar.insertAdjacentElement('afterend', fBar);
+    }
+    const fMems = getFamilyMembers();
+    if (fMems.length >= 2) {
+      if (memberFilter !== 'all' && !fMems.some(m => m.userId === memberFilter)) memberFilter = 'all';
+      fBar.innerHTML = `<div class="chips" style="margin:0 16px 10px;justify-content:center">
+        <button type="button" class="chip ${memberFilter === 'all' ? 'on' : ''}" data-fm="all">👨‍👩‍👧 전체</button>
+        ${fMems.map(m => `<button type="button" class="chip ${memberFilter === m.userId ? 'on' : ''}" data-fm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)}</button>`).join('')}
+      </div>`;
+      fBar.onclick = e => {
+        const b = e.target.closest('[data-fm]'); if (!b) return;
+        memberFilter = b.dataset.fm; render();
+      };
+    } else {
+      memberFilter = 'all';
+      fBar.innerHTML = '';
+    }
+
     document.querySelectorAll('.tab').forEach(e => e.classList.toggle('active', e.id === 'tab-' + tab));
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     ({ calendar: renderCalendar, list: renderList, stats: renderStats, cards: renderCards, settings: renderSettings })[tab]();
@@ -330,9 +380,10 @@
     const eff = effectiveAmount(t);
     const splitBadge = isSplit ? `<span class="badge" style="margin-left:0;margin-right:4px">🤝${t.splitCount ? t.splitCount + '빵' : '정산'}</span>` : '';
     const moodBadge = t.mood === 'impulse' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--exp)">😅아까움</span>' : (t.mood === 'good' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--inc)">👍잘씀</span>' : '');
+    const memBadge = (getFamilyMembers().length >= 2 && t.memberName) ? `<span class="badge" style="margin-left:0;margin-right:4px">${esc(t.memberEmoji || '👤')}${esc(t.memberName)}</span>` : '';
     const splitSub = isSplit ? ` · 결제 ${won(t.amount)}` : '';
     return `<div class="tx" data-id="${t.id}"><div class="ic">${ICON[t.category] || '💸'}</div>
-      <div class="mid"><div>${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${moodBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
+      <div class="mid"><div>${memBadge}${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${moodBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
       <div class="amt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${won(eff)}</div></div>`;
   }
   function bindTx(root) { root.querySelectorAll('.tx').forEach(e => e.onclick = () => openForm(S.txs.find(t => t.id === e.dataset.id))); }
@@ -770,9 +821,25 @@
 
     const hasNativePayAuto = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
     const payAutoOn = S.settings.payAutoEnabled !== false;
+    const remOn = S.settings.reminderEnabled !== false;
+    const remTime = S.settings.reminderTime || '21:00';
+    const fam = S.family;
     el.innerHTML = `<div class="box"><h3>👤 계정 · 서버 동기화</h3>
-      <p class="muted" style="margin:0 0 8px">${AUTH.user ? `<b>${esc(AUTH.user.username)}</b>님으로 로그인 중 (자동 동기화)` : '로그인하면 휴대폰·PC 어디서나 내역이 동기화되고, API 키 없이 AI 영수증 인식을 쓸 수 있어요.'}</p>
+      <p class="muted" style="margin:0 0 8px">${AUTH.user ? `<b>${esc(AUTH.user.username)}</b>님으로 로그인 중 (자동 동기화)` : '로그인하면 휴대폰·PC 어디서나 내역이 동기화되고, 가족 연동도 가능해요.'}</p>
       <div class="btns" style="margin-top:8px"><button class="btn" id="openAuth">${AUTH.user ? '계정 관리 / 동기화' : '로그인 · 회원가입'}</button></div></div>
+    <div class="box"><h3>👨‍👩‍👧 가족(부부) 공동 가계부 연동</h3>
+      ${fam ? `<p class="muted" style="margin:0 0 8px"><b>${esc(fam.name)}</b> · 입장코드 <b style="color:var(--accent);letter-spacing:1px">${esc(fam.code)}</b>${fam.isLocal ? ' (로컬 테스트)' : ''}<br>구성원: ${fam.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 내 설정/카드는 각자 따로 유지돼요</p>`
+            : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 부부·가족의 지출 내역만 하나로 합치고, 테마·카드·월급 등 개인 설정은 각자 다르게 유지할 수 있어요.</p>'}
+      <div class="btns" style="margin-top:6px"><button class="btn ${fam ? 'gray' : ''}" id="openFamily">${fam ? '가족 방 관리 / 구성원 추가' : '가족 방 만들기 · 입장하기'}</button></div></div>
+    <div class="box"><h3>⏰ 매일 가계부 작성 알림</h3>
+      <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 팝업 알림을 보내드려요.</p>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sRemOn" style="width:auto" ${remOn ? 'checked' : ''}> 매일 알림 받기
+      </label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
+        <button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>
+      </div></div>
     <div class="box"><h3>📲 결제 알림(푸시·문자) 자동 기록</h3>
       <p class="muted" style="margin:0 0 8px">카드사·토스·카카오페이 결제 알림이 오면 가맹점·금액·할부를 자동으로 읽어 가계부에 1초 만에 기록해요.</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
@@ -810,6 +877,23 @@
       <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">얼마썼니 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
+    $('#openFamily').onclick = openFamilyModal;
+    const applyReminderSetting = () => {
+      S.settings.reminderEnabled = $('#sRemOn').checked;
+      S.settings.reminderTime = $('#sRemTime').value || '21:00';
+      save();
+      syncDailyReminder(true);
+    };
+    $('#sRemOn').onchange = applyReminderSetting;
+    $('#sRemTime').onchange = applyReminderSetting;
+    $('#sRemTest').onclick = () => {
+      const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
+      if (dr) {
+        dr.testNow().then(() => toast('상단 알림바를 확인해 보세요 🔔')).catch(e => toast(e.message || '알림 권한을 허용해 주세요'));
+      } else {
+        toast('🐣 오늘 가계부 작성하셨나요? (앱에서는 매일 ' + ($('#sRemTime').value || '21:00') + '에 푸시 알림이 떠요)', 4500);
+      }
+    };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
     $('#testPayNotif').onclick = openPayAutoTestModal;
@@ -1148,7 +1232,7 @@
       $('#fVoice').onclick = () => {
         closeModal();
         startVoiceSession(text => {
-          const list = Parser.parseTransactions(text, { cards: S.cards, salary: S.settings.salary, now: nowKST(), defaultCardId: (S.cards.find(c => c.isDefault) || {}).id, keywords: S.keywords, incomeCats: incomeCatNames() });
+          const list = Parser.parseTransactions(text, { cards: S.cards, salary: S.settings.salary, now: nowKST(), defaultCardId: (S.cards.find(c => c.isDefault) || {}).id, keywords: S.keywords, incomeCats: incomeCatNames(), members: getFamilyMembers() });
           if (list.length >= 2) openBatchForm(list, '🎤 음성 다건 자동 분리');
           else openForm(null, list[0]);
         });
@@ -1252,7 +1336,7 @@
         Object.assign(t, { type, amount: amt, date: $('#fDate').value, category: selCat, memo: $('#fMemo').value.trim() || selCat, cardId, payment, myShare, splitCount, mood });
         if (myShare == null) { delete t.myShare; delete t.splitCount; }
         if (!mood) delete t.mood;
-        if (isNew) S.txs.push(t);
+        if (isNew) { stampMember(t); S.txs.push(t); }
         save(); selDay = t.date; const d = new Date(t.date); cur = new Date(d.getFullYear(), d.getMonth(), 1);
         closeModal(); render(); toast('저장됐어요');
       }
@@ -1450,7 +1534,8 @@
     const parseCurrentList = txt => Parser.parseTransactions(txt, {
       cards: S.cards, salary: S.settings.salary, now: nowKST(),
       defaultCardId: (S.cards.find(c => c.isDefault) || {}).id,
-      keywords: S.keywords, incomeCats: incomeCatNames()
+      keywords: S.keywords, incomeCats: incomeCatNames(),
+      members: getFamilyMembers()
     });
 
     function fmtItemLine(p) {
@@ -1654,7 +1739,7 @@
         return toast(`🏦 저축 목표 "${cmd.name}" (${won(cmd.target)})을 추가했어요 ✨`);
       }
     }
-    const list = Parser.parseTransactions(text, { cards: S.cards, salary: S.settings.salary, now: nowKST(), defaultCardId: (S.cards.find(c => c.isDefault) || {}).id, keywords: S.keywords, incomeCats: incomeCatNames() });
+    const list = Parser.parseTransactions(text, { cards: S.cards, salary: S.settings.salary, now: nowKST(), defaultCardId: (S.cards.find(c => c.isDefault) || {}).id, keywords: S.keywords, incomeCats: incomeCatNames(), members: getFamilyMembers() });
     const valid = list.filter(x => x.ok);
     if (!valid.length) { toast('금액을 못 알아들었어요: ' + text); return openForm(null, list[0]); }
 
@@ -1698,7 +1783,7 @@
         addedGroups.push(gid);
         lastDate = fp;
       } else {
-        const tx = { id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment };
+        const tx = stampMember({ id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment }, p);
         if (p.myShare != null && p.myShare < p.amount) { tx.myShare = p.myShare; if (p.splitCount) tx.splitCount = p.splitCount; }
         if (p.mood) tx.mood = p.mood;
         S.txs.push(tx);
@@ -1984,11 +2069,24 @@
     const res = await apiFetch('/api/data');
     if (res.data && Array.isArray(res.data.txs)) {
       S = res.data; S.customCats ||= []; S.keywords ||= {}; applyTheme();
-      localStorage.setItem(KEY, JSON.stringify(S));
-      render();
     } else if (S.txs.length || S.cards.length) {
       await apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) });
     }
+    // 가족 방에 가입돼 있으면 공동 내역(txs·고정비·목표)만 병합, 개인 설정/카드는 그대로 유지
+    try {
+      const fr = await apiFetch('/api/family');
+      if (fr && fr.family) {
+        S.family = { ...fr.family, me: fr.me, members: fr.members || [], isLocal: false };
+        if (fr.sharedData) {
+          S.txs = fr.sharedData.txs || S.txs;
+          S.recurring = fr.sharedData.recurring || S.recurring;
+          S.recurringSkips = fr.sharedData.recurringSkips || S.recurringSkips;
+          S.goals = fr.sharedData.goals || S.goals;
+        }
+      }
+    } catch (e) {}
+    localStorage.setItem(KEY, JSON.stringify(S));
+    render();
   }
   function openAuthModal() {
     const srv = getServerUrl();
@@ -2127,7 +2225,7 @@
         });
       });
     } else {
-      const tx = { id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment };
+      const tx = stampMember({ id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment });
       S.txs.push(tx);
       addedIds.push(tx.id);
     }
@@ -2324,9 +2422,144 @@
     renderStep();
   }
 
+  // ---------- 매일 저녁 9시 가계부 작성 알림 동기화 ----------
+  function syncDailyReminder(showFeedback) {
+    const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
+    const enabled = S.settings.reminderEnabled !== false;
+    const [hh, mm] = String(S.settings.reminderTime || '21:00').split(':').map(n => +n || 0);
+    if (!dr) {
+      if (showFeedback) toast(enabled ? `매일 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} 알림을 저장했어요 (안드로이드 앱에서 푸시로 울려요)` : '매일 알림을 껐어요');
+      return;
+    }
+    if (enabled) {
+      dr.schedule({ hour: hh, minute: mm })
+        .then(() => { if (showFeedback) toast(`⏰ 매일 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}에 알림을 보내드릴게요`); })
+        .catch(e => { if (showFeedback) toast(e.message || '알림 권한을 허용해 주세요'); });
+    } else {
+      dr.cancel().then(() => { if (showFeedback) toast('매일 알림을 껐어요'); }).catch(() => {});
+    }
+  }
+
+  // ---------- 👨‍👩‍👧 가족(부부) 연동 모달 (입장코드 + 비밀번호 · 개인 설정 독립 유지) ----------
+  function openFamilyModal() {
+    const fam = S.family;
+    const canServer = !!(AUTH.token && getServerUrl());
+
+    if (fam) {
+      openModal(`<h3 style="margin-top:0">👨‍👩‍👧 ${esc(fam.name)}</h3>
+        <div class="box" style="background:var(--surface2);box-shadow:none;text-align:center;padding:12px">
+          <small class="muted">가족 입장코드 (상대방에게 공유하세요)</small>
+          <div style="font-size:22px;font-weight:800;letter-spacing:3px;color:var(--accent);margin-top:4px">${esc(fam.code)}</div>
+        </div>
+        <label>가족 구성원 (누가 썼는지 자동 구분 · 상단 필터로 따로 보기 가능)</label>
+        <div>${fam.members.map(m => `<div class="tx" style="padding:8px 0"><div class="ic">${esc(m.emoji || '👤')}</div>
+          <div class="mid"><div><b>${esc(m.displayName)}</b>${fam.me && fam.me.userId === m.userId ? '<span class="badge">나</span>' : ''}</div>
+            <small>음성으로 "${esc(m.displayName)}이/가 마트 5만원 썼어" 처럼 말해도 자동 구분돼요</small></div></div>`).join('')}</div>
+        ${fam.isLocal ? `<label>구성원 추가 (로컬 테스트/단독 기기용)</label>
+          <div style="display:flex;gap:6px"><input id="fmNewName" placeholder="예: 아내, 남편, 엄마" style="flex:1"><button type="button" class="btn" id="fmAddMem" style="white-space:nowrap">+ 추가</button></div>` : ''}
+        <div class="btns">
+          <button type="button" class="btn red" id="fmLeave">가족 방 나가기</button>
+          <button type="button" class="btn gray" id="fmClose">닫기</button>
+        </div>`);
+      $('#fmClose').onclick = closeModal;
+      if ($('#fmAddMem')) {
+        $('#fmAddMem').onclick = () => {
+          const nm = $('#fmNewName').value.trim();
+          if (!nm) return toast('구성원 이름을 입력해 주세요');
+          const ems = ['👩', '👨', '👧', '👦', '🧑'];
+          fam.members.push({ userId: 'local_' + uid(), displayName: nm, emoji: ems[fam.members.length % ems.length] });
+          save(); render(); openFamilyModal(); toast(`${nm} 구성원을 추가했어요 👨‍👩‍👧`);
+        };
+      }
+      $('#fmLeave').onclick = async () => {
+        if (!confirm('가족 방에서 나갈까요? (내 기기에 남은 데이터는 유지돼요)')) return;
+        if (!fam.isLocal && canServer) { try { await apiFetch('/api/family/leave', { method: 'POST' }); } catch (e) {} }
+        delete S.family; memberFilter = 'all'; save(); closeModal(); render(); toast('가족 방에서 나왔어요');
+      };
+      return;
+    }
+
+    let mode = 'create';
+    openModal(`<h3 style="margin-top:0">👨‍👩‍👧 가족(부부) 연동</h3>
+      <p class="muted" style="margin:0 0 10px">지출·고정비·목표만 하나로 합치고, 테마·카드·월급·알림 설정은 서로 다르게 유지돼요.</p>
+      <div class="seg" id="famSeg" style="margin-bottom:10px">
+        <button type="button" data-m="create" class="on i">방 만들기</button>
+        <button type="button" data-m="join">입장코드로 합류</button>
+      </div>
+      <div id="famCreateBox">
+        <label>가족 방 이름</label><input id="fRoomName" value="우리 가족 가계부" placeholder="예: 우리 부부 가계부">
+      </div>
+      <div id="famJoinBox" style="display:none">
+        <label>6자리 입장코드</label><input id="fCode" placeholder="예: K7M9P2" style="text-transform:uppercase">
+      </div>
+      <label>방 비밀번호 (4자 이상)</label><input id="fRoomPw" type="password" placeholder="가족끼리 맞출 비밀번호">
+      <label>내 표시 이름 (예: 남편, 아내)</label><input id="fMyName" value="${esc(AUTH.user?.username || '나')}" placeholder="예: 남편">
+      <div class="chips" id="fMyEmoji">${['👨', '👩', '🧑', '🐻', '🐱'].map((e, i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-e="${e}">${e}</button>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 0">${canServer ? '🌐 로그인된 서버로 실시간 가족 연동됩니다.' : '💡 서버 로그인 전에도 [방 만들기]로 가족 구성원·필터·음성 지정을 바로 테스트할 수 있어요.'}</p>
+      <div class="btns"><button type="button" class="btn gray" id="fmCancel">취소</button><button type="button" class="btn" id="fmGo">방 만들기</button></div>`);
+
+    let selEm = '👨';
+    $('#fMyEmoji').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; selEm = b.dataset.e; document.querySelectorAll('#fMyEmoji .chip').forEach(x => x.classList.toggle('on', x === b)); };
+    $('#famSeg').onclick = e => {
+      const b = e.target.closest('[data-m]'); if (!b) return;
+      mode = b.dataset.m;
+      document.querySelectorAll('#famSeg button').forEach(x => { x.classList.toggle('on', x === b); x.classList.toggle('i', x === b); });
+      $('#famCreateBox').style.display = mode === 'create' ? 'block' : 'none';
+      $('#famJoinBox').style.display = mode === 'join' ? 'block' : 'none';
+      $('#fmGo').textContent = mode === 'create' ? '방 만들기' : '입장하기';
+    };
+    $('#fmCancel').onclick = closeModal;
+    $('#fmGo').onclick = async () => {
+      const pw = $('#fRoomPw').value;
+      const displayName = $('#fMyName').value.trim() || '나';
+      if (pw.length < 4) return toast('방 비밀번호는 4자 이상 입력해 주세요');
+
+      if (!canServer) {
+        if (mode === 'join') return toast('다른 기기와 합류하려면 먼저 로그인(서버 연결)이 필요해요');
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const code = Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+        const me = { userId: 'local_me', displayName, emoji: selEm };
+        S.family = { id: 'local_' + uid(), code, name: $('#fRoomName').value.trim() || '우리 가족 가계부', me, members: [me], isLocal: true };
+        S.txs.forEach(t => { if (!t.memberName) stampMember(t); });
+        save(); render(); openFamilyModal();
+        return toast(`가족 방(${code})을 만들었어요! 구성원을 추가해 보세요 👨‍👩‍👧`);
+      }
+
+      try {
+        S.txs.forEach(t => { if (!t.memberName) { t.memberId = AUTH.user.id; t.memberName = displayName; t.memberEmoji = selEm; } });
+        if (mode === 'create') {
+          const d = await apiFetch('/api/family/create', {
+            method: 'POST',
+            body: JSON.stringify({ name: $('#fRoomName').value.trim() || '우리 가족 가계부', password: pw, displayName, emoji: selEm, sharedData: getSharedPayload() })
+          });
+          S.family = { ...d.family, me: { userId: AUTH.user.id, displayName, emoji: selEm }, members: d.members, isLocal: false };
+          save(); render(); openFamilyModal();
+          toast(`가족 방 생성 완료! 입장코드: ${d.family.code}`);
+        } else {
+          const code = $('#fCode').value.trim().toUpperCase();
+          if (code.length < 4) return toast('입장코드를 입력해 주세요');
+          const d = await apiFetch('/api/family/join', {
+            method: 'POST',
+            body: JSON.stringify({ code, password: pw, displayName, emoji: selEm, sharedData: getSharedPayload() })
+          });
+          S.family = { ...d.family, me: { userId: AUTH.user.id, displayName, emoji: selEm }, members: d.members, isLocal: false };
+          if (d.sharedData) {
+            S.txs = d.sharedData.txs || S.txs;
+            S.recurring = d.sharedData.recurring || S.recurring;
+            S.recurringSkips = d.sharedData.recurringSkips || S.recurringSkips;
+            S.goals = d.sharedData.goals || S.goals;
+          }
+          save(); closeModal(); render();
+          toast(`"${d.family.name}" 가족 방에 합류했어요 ✨`);
+        }
+      } catch (e) { toast(e.message || '가족 연동 오류'); }
+    };
+  }
+
   $('#authBtn').onclick = openAuthModal;
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
+  syncDailyReminder(false);
 
   // ---------- 대각선 종이 말림(Page Curl) & 실시간 손가락 슬라이드 전환 ----------
   const TAB_ORDER = ['calendar', 'list', 'stats', 'cards', 'settings'];

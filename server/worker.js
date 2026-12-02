@@ -100,7 +100,100 @@ export default {
         }
       }
 
-      // 5. AI 영수증 분석 프록시 (Gemini API 키를 서버에만 보관)
+      // 5. 가족(부부) 방 생성 · 입장 · 공동 데이터 동기화 · 나가기
+      if (path === '/api/family/create' && req.method === 'POST') {
+        const u = await getUser(req, env);
+        if (!u) return json({ error: '로그인이 필요해요' }, 401);
+        const { name, password, displayName, emoji, sharedData } = await req.json();
+        if (String(password || '').length < 4) return json({ error: '방 비밀번호는 4자 이상이어야 해요' }, 400);
+
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const rnd = crypto.getRandomValues(new Uint8Array(6));
+        const code = [...rnd].map(b => chars[b % chars.length]).join('');
+        const fid = crypto.randomUUID();
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+        const pwHash = await hashPassword(String(password), salt);
+        const now = Date.now();
+        const dName = String(displayName || u.username).trim() || u.username;
+        const em = String(emoji || '👨').trim() || '👨';
+
+        await env.DB.batch([
+          env.DB.prepare('INSERT INTO families (id, code, name, pw_hash, salt, created_at) VALUES (?, ?, ?, ?, ?, ?)').bind(fid, code, String(name || '우리 가족 가계부').trim(), pwHash, salt, now),
+          env.DB.prepare('INSERT OR REPLACE INTO family_members (family_id, user_id, display_name, emoji, joined_at) VALUES (?, ?, ?, ?, ?)').bind(fid, u.id, dName, em, now),
+          env.DB.prepare('INSERT INTO family_data (family_id, payload, updated_at) VALUES (?, ?, ?)').bind(fid, JSON.stringify(sharedData || { txs: [], recurring: [], recurringSkips: [], goals: [] }), now)
+        ]);
+        return json({ family: { id: fid, code, name: String(name || '우리 가족 가계부').trim() }, members: [{ userId: u.id, displayName: dName, emoji: em }] });
+      }
+
+      if (path === '/api/family/join' && req.method === 'POST') {
+        const u = await getUser(req, env);
+        if (!u) return json({ error: '로그인이 필요해요' }, 401);
+        const { code, password, displayName, emoji, sharedData } = await req.json();
+        const c = String(code || '').trim().toUpperCase();
+        const fam = await env.DB.prepare('SELECT id, code, name, pw_hash, salt FROM families WHERE code = ?').bind(c).first();
+        if (!fam) return json({ error: '입장코드를 찾을 수 없어요' }, 404);
+        const pwHash = await hashPassword(String(password || ''), fam.salt);
+        if (pwHash !== fam.pw_hash) return json({ error: '방 비밀번호가 맞지 않아요' }, 401);
+
+        const now = Date.now();
+        const dName = String(displayName || u.username).trim() || u.username;
+        const em = String(emoji || '👩').trim() || '👩';
+        await env.DB.prepare('INSERT OR REPLACE INTO family_members (family_id, user_id, display_name, emoji, joined_at) VALUES (?, ?, ?, ?, ?)')
+          .bind(fam.id, u.id, dName, em, now).run();
+
+        // 기존 방 데이터와 새로 합류한 구성원 내역 병합 (중복 id 제외)
+        const row = await env.DB.prepare('SELECT payload FROM family_data WHERE family_id = ?').bind(fam.id).first();
+        const curShared = row ? JSON.parse(row.payload) : { txs: [], recurring: [], recurringSkips: [], goals: [] };
+        const inc = sharedData || {};
+        const mergeById = (a, b) => {
+          const map = new Map();
+          (a || []).forEach(x => x && x.id && map.set(x.id, x));
+          (b || []).forEach(x => x && x.id && !map.has(x.id) && map.set(x.id, x));
+          return [...map.values()];
+        };
+        const merged = {
+          txs: mergeById(curShared.txs, inc.txs),
+          recurring: mergeById(curShared.recurring, inc.recurring),
+          recurringSkips: [...new Set([...(curShared.recurringSkips || []), ...(inc.recurringSkips || [])])],
+          goals: mergeById(curShared.goals, inc.goals)
+        };
+        await env.DB.prepare('INSERT OR REPLACE INTO family_data (family_id, payload, updated_at) VALUES (?, ?, ?)')
+          .bind(fam.id, JSON.stringify(merged), now).run();
+        const mems = await env.DB.prepare('SELECT user_id as userId, display_name as displayName, emoji FROM family_members WHERE family_id = ?').bind(fam.id).all();
+        return json({ family: { id: fam.id, code: fam.code, name: fam.name }, members: mems.results || [], sharedData: merged });
+      }
+
+      if (path === '/api/family' && req.method === 'GET') {
+        const u = await getUser(req, env);
+        if (!u) return json({ error: '로그인이 필요해요' }, 401);
+        const m = await env.DB.prepare('SELECT family_id, display_name, emoji FROM family_members WHERE user_id = ?').bind(u.id).first();
+        if (!m) return json({ family: null, members: [], sharedData: null });
+        const fam = await env.DB.prepare('SELECT id, code, name FROM families WHERE id = ?').bind(m.family_id).first();
+        const mems = await env.DB.prepare('SELECT user_id as userId, display_name as displayName, emoji FROM family_members WHERE family_id = ?').bind(m.family_id).all();
+        const row = await env.DB.prepare('SELECT payload, updated_at FROM family_data WHERE family_id = ?').bind(m.family_id).first();
+        return json({ family: fam, me: { userId: u.id, displayName: m.display_name, emoji: m.emoji }, members: mems.results || [], sharedData: row ? JSON.parse(row.payload) : null, updatedAt: row?.updated_at || 0 });
+      }
+
+      if (path === '/api/family/data' && req.method === 'PUT') {
+        const u = await getUser(req, env);
+        if (!u) return json({ error: '로그인이 필요해요' }, 401);
+        const m = await env.DB.prepare('SELECT family_id FROM family_members WHERE user_id = ?').bind(u.id).first();
+        if (!m) return json({ error: '가입된 가족 방이 없어요' }, 404);
+        const body = await req.json();
+        const now = Date.now();
+        await env.DB.prepare('INSERT OR REPLACE INTO family_data (family_id, payload, updated_at) VALUES (?, ?, ?)')
+          .bind(m.family_id, JSON.stringify(body.sharedData || {}), now).run();
+        return json({ ok: true, updatedAt: now });
+      }
+
+      if (path === '/api/family/leave' && req.method === 'POST') {
+        const u = await getUser(req, env);
+        if (!u) return json({ error: '로그인이 필요해요' }, 401);
+        await env.DB.prepare('DELETE FROM family_members WHERE user_id = ?').bind(u.id).run();
+        return json({ ok: true });
+      }
+
+      // 6. AI 영수증 분석 프록시 (Gemini API 키를 서버에만 보관)
       if (path === '/api/receipt' && req.method === 'POST') {
         if (!env.GEMINI_API_KEY) return json({ error: '서버에 GEMINI_API_KEY가 설정되지 않았어요' }, 500);
         const { imageBase64, mimeType, prompt } = await req.json();

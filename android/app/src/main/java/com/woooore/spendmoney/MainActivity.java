@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OfflineOcrPlugin.class);
         registerPlugin(NativeSpeechPlugin.class);
         registerPlugin(PaymentAutoPlugin.class);
+        registerPlugin(DailyReminderPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

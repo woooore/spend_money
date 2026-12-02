@@ -29,6 +29,7 @@ public class PaymentNotificationService extends NotificationListenerService {
         "viva.republica.toss", "com.kakaopay.app", "com.nhn.android.search",
         "com.samsung.android.spay", "com.kakaobank.channel", "com.shinhan.sbanking",
         "com.kbstar.kbbank", "com.wooribank.smart.npib", "com.kebhana.hanapush",
+        "com.kbankwith.smartbank", "nh.smart.banking", "com.ibk.android.ionebank",
         "com.samsung.android.messaging", "com.google.android.apps.messaging"
     ));
 

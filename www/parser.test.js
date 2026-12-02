@@ -231,5 +231,13 @@ assert.strictEqual(goodTx.amount, 15000);
 
 assert.deepStrictEqual(P.parseVoiceCommand('일본 여행 100만원 목표 설정해줘', {}), { kind: 'addGoal', name: '일본 여행', target: 1000000 });
 
+// 가족 구성원 음성 지정 테스트
+const famCtx = { ...ctx, members: [{ userId: 'u1', displayName: '남편', emoji: '👨' }, { userId: 'u2', displayName: '아내', emoji: '👩' }] };
+const famTx = P.parseTransaction('아내가 마트 5만원 썼어', famCtx);
+assert.strictEqual(famTx.memberId, 'u2');
+assert.strictEqual(famTx.memberName, '아내');
+assert.strictEqual(famTx.amount, 50000);
+assert.strictEqual(famTx.memo, '마트');
+
 console.log('MULTI-TX TESTS PASSED!', JSON.stringify(multi1));
 console.log('ALL TESTS PASSED!');

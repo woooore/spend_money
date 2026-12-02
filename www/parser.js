@@ -377,6 +377,23 @@
       usedDefault = !!card;
     }
 
+    // 가족 구성원 음성 지정 ("아내가 마트 5만원 썼어", "남편이 주유 7만원")
+    let member = null;
+    const members = ctx.members || [];
+    if (members.length) {
+      const sortedM = [...members].sort((a, b) => (b.displayName || '').length - (a.displayName || '').length);
+      for (const m of sortedM) {
+        const dn = String(m.displayName || '').trim();
+        if (dn.length < 1) continue;
+        const mRe = new RegExp('(?:^|\\s)' + dn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:이|가|은|는)?(?=\\s|$)');
+        if (mRe.test(work)) {
+          member = m;
+          work = work.replace(mRe, ' ');
+          break;
+        }
+      }
+    }
+
     // 소비 만족도/충동구매 태그 감지 ("충동구매로", "아깝게", "잘 샀어")
     let mood = '';
     if (/충동\s*구매|충동적?|아깝|아까워|아까운|낭비|헛돈|과소비|후회/.test(work)) {
@@ -481,6 +498,9 @@
       splitCount: splitCount >= 2 ? splitCount : undefined,
       myShare: myShare != null ? myShare : undefined,
       mood: (type === 'expense' && mood) ? mood : undefined,
+      memberId: member ? member.userId : undefined,
+      memberName: member ? member.displayName : undefined,
+      memberEmoji: member ? member.emoji : undefined,
       isRecurring,
       recurringDayMode: finalDayMode,
       recurringDay: isRecurring ? recurringDay : undefined,
