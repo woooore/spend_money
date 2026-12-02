@@ -1,10 +1,10 @@
 (() => {
-  const APP_VERSION = 'v1202.2';
+  const APP_VERSION = 'v1202.3';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
-  // Cloudflare Workers 배포 후 받은 주소를 여기에 넣으면 사용자에게 입력받지 않고 바로 연결됩니다
-  const DEFAULT_SERVER_URL = '';
+  // 말콕 전용 백엔드 API 서버 주소 (고정 연결 — 사용자 화면에 서버 주소 칸 숨김)
+  const DEFAULT_SERVER_URL = 'http://168.110.49.53:3400';
   const BUILTIN_EXP = Object.keys(Parser.CATEGORIES);
   const BUILTIN_INC = Object.keys(Parser.INCOME_CATEGORIES);
   const EXP_CATS = [...BUILTIN_EXP], INC_CATS = [...BUILTIN_INC];
