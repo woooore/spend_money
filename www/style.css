@@ -130,7 +130,7 @@ nav button.on{color:var(--accent);background:var(--accent-soft)}
 @keyframes pulse{50%{box-shadow:0 0 0 14px color-mix(in srgb,var(--accent) 25%,transparent)}}
 
 /* ── 모달 / 토스트 / 첫 화면 웰컴 로그인 ───── */
-#modal{position:fixed;inset:0;background:rgba(20,10,14,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+#modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(20,10,14,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 #modal.centered{align-items:center;padding:16px;background:var(--bg)}
 #modal.centered #modalBox{border-radius:var(--r-l);max-width:420px;box-shadow:var(--shadow);background:var(--surface);padding:var(--s5) var(--s4)}
 #modal.hidden,#toast.hidden,#voiceSheet.hidden{display:none}
