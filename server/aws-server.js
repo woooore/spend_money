@@ -1,9 +1,11 @@
-// 말콕(Malkok) AWS EC2용 백엔드 API 서버 (외부 패키지 0개 · Node.js 18+ 내장 모듈만 사용)
+// 말콕(Malkok) AWS/Ubuntu 서버용 백엔드 API (외부 패키지 0개 · Node.js 12+ 호환)
 // 실행: PORT=3400 DATA_DIR=./data node aws-server.js
-const http = require('node:http');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+const http = require('http');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+const makeId = () => crypto.randomBytes(16).toString('hex');
 
 const PORT = +(process.env.PORT || 3400);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data'));
@@ -135,7 +137,7 @@ const server = http.createServer(async (req, res) => {
       if (findUserByUsername(name)) {
         return sendJson(res, { error: '이미 사용 중인 아이디예요' }, 409);
       }
-      const id = crypto.randomUUID();
+      const id = makeId();
       const salt = crypto.randomBytes(16).toString('hex');
       const pwHash = hashPassword(password, salt);
       const token = crypto.randomBytes(32).toString('hex');
@@ -205,7 +207,7 @@ const server = http.createServer(async (req, res) => {
       if (!u) return sendJson(res, { error: '로그인이 필요해요' }, 401);
       if (req.method === 'GET') {
         const rec = DB.userData[u.id];
-        return sendJson(res, { data: rec ? rec.payload : null, updatedAt: rec?.updatedAt || 0 });
+        return sendJson(res, { data: rec ? rec.payload : null, updatedAt: rec ? (rec.updatedAt || 0) : 0 });
       }
       if (req.method === 'PUT') {
         const body = await readBody(req);
@@ -224,9 +226,10 @@ const server = http.createServer(async (req, res) => {
       if (String(password || '').length < 4) return sendJson(res, { error: '방 비밀번호는 4자 이상이어야 해요' }, 400);
 
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const rnd = crypto.randomBytes(6);
       let code = '';
-      for (let i = 0; i < 6; i++) code += chars[crypto.randomInt(0, chars.length)];
-      const fid = crypto.randomUUID();
+      for (let i = 0; i < 6; i++) code += chars[rnd[i] % chars.length];
+      const fid = makeId();
       const salt = crypto.randomBytes(16).toString('hex');
       const pwHash = hashPassword(password, salt);
       const now = Date.now();
@@ -256,7 +259,7 @@ const server = http.createServer(async (req, res) => {
       const em = String(emoji || '👩').trim() || '👩';
       DB.familyMembers[u.id] = { familyId: fam.id, displayName: dName, emoji: em, joinedAt: now };
 
-      const curShared = DB.familyData[fam.id]?.payload || { txs: [], recurring: [], recurringSkips: [], goals: [] };
+      const curShared = (DB.familyData[fam.id] && DB.familyData[fam.id].payload) || { txs: [], recurring: [], recurringSkips: [], goals: [] };
       const inc = sharedData || {};
       const merged = {
         txs: mergeById(curShared.txs, inc.txs),
@@ -281,7 +284,7 @@ const server = http.createServer(async (req, res) => {
         me: { userId: u.id, displayName: m.displayName, emoji: m.emoji },
         members: getFamilyMembersList(fam.id),
         sharedData: fd ? fd.payload : null,
-        updatedAt: fd?.updatedAt || 0
+        updatedAt: fd ? (fd.updatedAt || 0) : 0
       });
     }
 
@@ -323,12 +326,14 @@ const server = http.createServer(async (req, res) => {
         });
         if (r.ok) {
           const d = await r.json();
-          let raw = (d.candidates?.[0]?.content?.parts?.[0]?.text || '[]').trim();
+          const c0 = d && d.candidates && d.candidates[0];
+          const p0 = c0 && c0.content && c0.content.parts && c0.content.parts[0];
+          let raw = ((p0 && p0.text) || '[]').trim();
           raw = raw.replace(/^```json\s*|^```\s*|```$/g, '').trim();
           return sendJson(res, { items: JSON.parse(raw), model });
         }
         const e = await r.json().catch(() => ({}));
-        lastErr = e.error?.message || `API 오류 (${r.status})`;
+        lastErr = (e && e.error && e.error.message) || `API 오류 (${r.status})`;
         if (r.status === 400 || r.status === 401 || r.status === 403) break;
       }
       return sendJson(res, { error: lastErr }, 502);
