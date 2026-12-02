@@ -32,7 +32,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0 auto;max-width:720px;background:var(--bg);color:var(--txt);
   font-family:'Pretendard Variable','Pretendard','Malgun Gothic',system-ui,sans-serif;
-  font-size:15px;line-height:1.45;padding-bottom:136px;font-variant-numeric:tabular-nums}
+  font-size:15px;line-height:1.45;padding-bottom:calc(146px + env(safe-area-inset-bottom,0px));font-variant-numeric:tabular-nums}
 b{font-weight:650}
 
 /* ── 헤더 / 요약 ───────────────────────────── */
@@ -112,14 +112,14 @@ main input,main textarea,main select{user-select:text}
 .row{display:flex;align-items:center;gap:var(--s3);margin:var(--s3) 0;font-size:14px}
 .row .l{width:84px}.row .bar{flex:1}.row .r{width:92px;text-align:right}
 
-/* ── 하단 내비 / 버튼 ──────────────────────── */
-nav{position:fixed;bottom:10px;left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:2px;
+/* ── 하단 내비 / 버튼 (안드로이드 하단 시스템바 안전 영역 반영) ── */
+nav{position:fixed;bottom:calc(10px + env(safe-area-inset-bottom,0px));left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:2px;
   background:var(--surface);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);z-index:6;padding:5px}
 nav button{flex:1;border:0;background:none;padding:7px 0 6px;cursor:pointer;color:var(--sub);border-radius:16px;font-family:inherit;
   display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:500}
 nav button svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav button.on{color:var(--accent);background:var(--accent-soft)}
-#fabBar{position:fixed;bottom:74px;left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:8px;z-index:7}
+#fabBar{position:fixed;bottom:calc(74px + env(safe-area-inset-bottom,0px));left:10px;right:10px;max-width:700px;margin:auto;display:flex;gap:8px;z-index:7}
 #micBtn,#photoBtn,#addBtn{flex:1;height:44px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--txt);cursor:pointer;box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;gap:6px;font-family:inherit;font-size:13px;font-weight:600}
 #micBtn svg,#photoBtn svg,#addBtn svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 #micBtn{background:var(--accent);color:var(--accent-ink);border-color:transparent}
@@ -127,13 +127,19 @@ nav button.on{color:var(--accent);background:var(--accent-soft)}
 #micBtn:active,#photoBtn:active,#addBtn:active{transform:scale(.97)}
 @keyframes pulse{50%{box-shadow:0 0 0 14px color-mix(in srgb,var(--accent) 25%,transparent)}}
 
-/* ── 모달 / 토스트 ─────────────────────────── */
+/* ── 모달 / 토스트 / 첫 화면 웰컴 로그인 ───── */
 #modal{position:fixed;inset:0;background:rgba(20,10,14,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+#modal.centered{align-items:center;padding:16px;background:var(--bg)}
+#modal.centered #modalBox{border-radius:var(--r-l);max-width:420px;box-shadow:var(--shadow);background:var(--surface);padding:var(--s5) var(--s4)}
 #modal.hidden,#toast.hidden,#voiceSheet.hidden{display:none}
-#modalBox{background:var(--bg);width:100%;max-width:720px;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s5) var(--s4) var(--s4);max-height:92vh;overflow:auto;animation:up .22s ease-out}
+#modalBox{background:var(--bg);width:100%;max-width:720px;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s5) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom,0px));max-height:92vh;overflow:auto;animation:up .22s ease-out}
 @keyframes up{from{transform:translateY(32px);opacity:.4}}
-#toast{position:fixed;bottom:132px;left:50%;transform:translateX(-50%);background:var(--txt);color:var(--bg);padding:var(--s3) var(--s4);border-radius:var(--r-m);z-index:30;font-size:13px;max-width:92%;box-shadow:var(--shadow)}
+#toast{position:fixed;bottom:calc(132px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--txt);color:var(--bg);padding:var(--s3) var(--s4);border-radius:var(--r-m);z-index:30;font-size:13px;max-width:92%;box-shadow:var(--shadow)}
 #toast .chip{margin-left:var(--s2);background:transparent;color:var(--bg);border-color:var(--faint)}
+.brand-hero{text-align:center;margin-bottom:14px}
+.brand-hero img{width:76px;height:76px;border-radius:22px;box-shadow:var(--shadow);object-fit:cover;margin-bottom:8px}
+.brand-hero h2{margin:0;font-family:'Jua',inherit;font-size:26px;font-weight:400;color:var(--accent)}
+.brand-hero p{margin:4px 0 0;font-size:13px;color:var(--sub)}
 
 /* ── 실시간 음성 입력 시트 ─────────────────── */
 #voiceSheet{position:fixed;inset:0;background:rgba(20,10,14,.45);z-index:25;display:flex;align-items:flex-end;justify-content:center}

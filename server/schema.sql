@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT UNIQUE NOT NULL,
   pw_hash TEXT NOT NULL,
   salt TEXT NOT NULL,
+  real_name TEXT DEFAULT '',
+  phone TEXT DEFAULT '',
+  birthdate TEXT DEFAULT '',
   created_at INTEGER NOT NULL
 );
 

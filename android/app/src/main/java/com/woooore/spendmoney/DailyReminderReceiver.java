@@ -66,7 +66,7 @@ public class DailyReminderReceiver extends BroadcastReceiver {
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("🐣 오늘 가계부 작성하셨나요?")
+            .setContentTitle("말콕 · 오늘 가계부 작성하셨나요?")
             .setContentText("오늘 쓴 지출을 음성으로 3초 만에 기록해 보세요!")
             .setAutoCancel(true)
             .setContentIntent(contentPi)

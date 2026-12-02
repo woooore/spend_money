@@ -26,7 +26,7 @@
 
         <service
             android:name=".PaymentNotificationService"
-            android:label="얼마썼니 결제 알림 자동기록"
+            android:label="말콕 결제 알림 자동기록"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>

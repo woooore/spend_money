@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1202.1';
+  const APP_VERSION = 'v1202.2';
   const $ = (s, r = document) => r.querySelector(s);
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
@@ -875,7 +875,7 @@
     <div class="box"><h3>🎤 음성 입력 예시</h3>
       <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
       <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>
-    <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">얼마썼니 · <b>${APP_VERSION}</b></div>`;
+    <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
     const applyReminderSetting = () => {
@@ -901,7 +901,7 @@
       $('#openNotifPerm').onclick = () => window.Capacitor.Plugins.PaymentAuto.openSettings().catch(e => toast(e.message));
       window.Capacitor.Plugins.PaymentAuto.isEnabled().then(r => {
         const st = $('#payAutoStatus');
-        if (st) st.textContent = r.enabled ? '✅ 알림 접근 권한이 켜져 있어요 (결제 시 자동 기록)' : '⚠️ [알림 접근 권한 설정]에서 "얼마썼니"를 켜주세요.';
+        if (st) st.textContent = r.enabled ? '✅ 알림 접근 권한이 켜져 있어요 (결제 시 자동 기록)' : '⚠️ [알림 접근 권한 설정]에서 "말콕"을 켜주세요.';
       }).catch(() => {});
     }
     $('#addRec').onclick = () => openForm(null, { isRecurring: true, recurringDayMode: S.cards.some(c => c.isDefault && c.payDay) ? 'cardPayDay' : 'custom', recurringDay: 1 });
@@ -926,9 +926,13 @@
   }
 
   // ---------- 모달 ----------
-  const closeModal = () => $('#modal').classList.add('hidden');
-  const openModal = html => { $('#modalBox').innerHTML = html; $('#modal').classList.remove('hidden'); };
-  $('#modal').onclick = e => { if (e.target.id === 'modal') closeModal(); };
+  const closeModal = () => { $('#modal').classList.add('hidden'); $('#modal').classList.remove('centered'); };
+  const openModal = (html, centered = false) => {
+    $('#modalBox').innerHTML = html;
+    $('#modal').classList.toggle('centered', !!centered);
+    $('#modal').classList.remove('hidden');
+  };
+  $('#modal').onclick = e => { if (e.target.id === 'modal' && !$('#modal').classList.contains('centered')) closeModal(); };
 
   // 날짜에 n개월 더하기 (말일 보정)
   function addMonths(ymdStr, n) {
@@ -2088,60 +2092,109 @@
     localStorage.setItem(KEY, JSON.stringify(S));
     render();
   }
-  function openAuthModal() {
+  function openAuthModal(isWelcome = false) {
     const srv = getServerUrl();
-    if (AUTH.user) {
+    if (AUTH.user && !isWelcome) {
       openModal(`<h3 style="margin-top:0">👤 내 계정</h3>
-        <p class="muted"><b>${esc(AUTH.user.username)}</b>님으로 로그인 중이에요.</p>
-        <label>서버 주소</label><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev">
+        <p class="muted"><b>${esc(AUTH.user.username)}</b>${AUTH.user.realName ? ` (${esc(AUTH.user.realName)})` : ''}님으로 로그인 중이에요.</p>
+        ${DEFAULT_SERVER_URL ? '' : `<label>서버 주소</label><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev">`}
         <div class="btns">
           <button class="btn gray" id="aSync">지금 동기화</button>
           <button class="btn red" id="aLogout">로그아웃</button>
         </div>
-        <div class="btns"><button class="btn gray" id="aClose">닫기</button></div>`);
+        <div class="btns"><button class="btn gray" id="aClose">닫기</button></div>`, true);
       $('#aClose').onclick = closeModal;
       $('#aSync').onclick = async () => {
-        AUTH.serverUrl = $('#aSrv').value.trim(); saveAuth();
+        if ($('#aSrv')) { AUTH.serverUrl = $('#aSrv').value.trim(); saveAuth(); }
         try { await syncFromServer(); toast('동기화 완료 ✨'); closeModal(); }
         catch (e) { toast('동기화 오류: ' + e.message); }
       };
       $('#aLogout').onclick = async () => {
         try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
-        AUTH = { serverUrl: $('#aSrv').value.trim() }; saveAuth(); closeModal(); render(); toast('로그아웃했어요');
+        AUTH = { serverUrl: $('#aSrv') ? $('#aSrv').value.trim() : srv }; saveAuth(); closeModal(); render(); toast('로그아웃했어요');
       };
       return;
     }
+
     let mode = 'login';
-    openModal(`<h3 style="margin-top:0">👤 로그인 · 회원가입</h3>
-      <div class="seg" id="aSeg" style="margin-bottom:10px">
-        <button data-m="login" class="on i">로그인</button><button data-m="reg">회원가입</button>
+    openModal(`<div class="brand-hero">
+        <img src="logo.png" alt="말콕 로고" onerror="this.style.display='none'">
+        <h2>말콕</h2>
+        <p>말로 콕 집어서 기록하는 똑똑한 가계부</p>
       </div>
-      <label>아이디</label><input id="aId" autocomplete="username" placeholder="2자 이상">
-      <label>비밀번호</label><input id="aPw" type="password" autocomplete="current-password" placeholder="4자 이상">
-      ${DEFAULT_SERVER_URL ? '' : `<label>서버 주소 (Cloudflare Workers)</label><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev">`}
-      <p class="muted" style="margin:8px 0 0">서버 배포 방법은 저장소의 <code>server/DEPLOY.md</code>를 참고하세요.</p>
-      <div class="btns"><button class="btn gray" id="aCancel">취소</button><button class="btn" id="aGo">로그인</button></div>`);
-    $('#aSeg').onclick = e => {
-      const b = e.target.closest('[data-m]'); if (!b) return;
-      mode = b.dataset.m;
-      document.querySelectorAll('#aSeg button').forEach(x => x.classList.toggle('on', x === b));
-      document.querySelectorAll('#aSeg button').forEach(x => x.classList.toggle('i', x === b));
-      $('#aGo').textContent = mode === 'login' ? '로그인' : '회원가입';
+      <div class="seg mini" id="aSeg" style="margin-bottom:12px">
+        <button type="button" data-m="login" class="on i">로그인</button>
+        <button type="button" data-m="reg">회원가입</button>
+        <button type="button" data-m="find">아이디/비번 찾기</button>
+      </div>
+      <div id="aRegExtra" style="display:none">
+        <label style="margin-top:6px">이름</label><input id="aRealName" autocomplete="name" placeholder="예: 홍길동">
+        <label>전화번호</label><input id="aPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-1234-5678">
+        <label>생년월일 (8자리)</label><input id="aBirth" type="text" inputmode="numeric" maxlength="8" placeholder="예: 19950315">
+      </div>
+      <div id="aCredBox">
+        <label style="margin-top:6px">아이디</label><input id="aId" autocomplete="username" placeholder="2자 이상">
+        <label id="aPwLbl">비밀번호</label><input id="aPw" type="password" autocomplete="current-password" placeholder="4자 이상">
+      </div>
+      <div id="aFindHint" class="note" style="display:none">이름·전화번호·생년월일을 입력하면 아이디를 찾거나, 아이디와 새 비밀번호까지 함께 입력해 비밀번호를 재설정할 수 있어요.</div>
+      ${DEFAULT_SERVER_URL ? '' : `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">⚙️ 서버 주소 설정 (Cloudflare 연결 시)</summary><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev" style="margin-top:6px"></details>`}
+      <div class="btns" style="margin-top:14px">
+        ${isWelcome ? '' : '<button type="button" class="btn gray" id="aCancel">닫기</button>'}
+        <button type="button" class="btn" id="aGo">로그인</button>
+      </div>
+      <button type="button" class="btn gray" id="aGuest" style="width:100%;margin-top:8px;font-size:13px">로그인 없이 이 폰에서만 바로 시작하기 →</button>`, true);
+
+    const syncAuthUI = () => {
+      document.querySelectorAll('#aSeg button').forEach(x => {
+        const on = x.dataset.m === mode;
+        x.classList.toggle('on', on);
+        x.classList.toggle('i', on);
+      });
+      $('#aRegExtra').style.display = (mode === 'reg' || mode === 'find') ? 'block' : 'none';
+      $('#aFindHint').style.display = mode === 'find' ? 'block' : 'none';
+      $('#aPwLbl').textContent = mode === 'find' ? '새 비밀번호 (비번 재설정 시에만 입력)' : '비밀번호';
+      $('#aId').placeholder = mode === 'find' ? '비번 재설정 시 아이디 입력 (아이디 찾기는 비움)' : '2자 이상';
+      $('#aGo').textContent = mode === 'login' ? '로그인' : (mode === 'reg' ? '회원가입' : '아이디 찾기 / 비번 재설정');
     };
-    $('#aCancel').onclick = closeModal;
+    $('#aSeg').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; mode = b.dataset.m; syncAuthUI(); };
+    if ($('#aCancel')) $('#aCancel').onclick = closeModal;
+    $('#aGuest').onclick = () => {
+      S.settings.guestStarted = true;
+      save(); closeModal(); render();
+      toast('이 기기에 자동 저장돼요! 언제든 우측 상단에서 로그인할 수 있어요 ✨');
+    };
     $('#aGo').onclick = async () => {
       if ($('#aSrv')) { AUTH.serverUrl = $('#aSrv').value.trim(); saveAuth(); }
+      if (!getServerUrl()) {
+        return toast('아직 서버 주소가 연결되지 않았어요. 아래 [로그인 없이 바로 시작하기]를 누르거나 서버를 연결해 주세요!');
+      }
       const username = $('#aId').value.trim(), password = $('#aPw').value;
-      if (!username || !password) return toast('아이디와 비밀번호를 입력해 주세요');
+      const realName = $('#aRealName').value.trim(), phone = $('#aPhone').value.trim(), birthdate = $('#aBirth').value.trim();
       try {
+        if (mode === 'find') {
+          if (username && password) {
+            await apiFetch('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ username, realName, phone, birthdate, newPassword: password }) });
+            toast('비밀번호를 변경했어요! 새 비밀번호로 로그인해 주세요 ✨', 4000);
+            mode = 'login'; syncAuthUI();
+          } else {
+            const d = await apiFetch('/api/auth/find-id', { method: 'POST', body: JSON.stringify({ realName, phone, birthdate }) });
+            $('#aId').value = d.username;
+            toast(`찾으신 아이디는 "${d.username}" 입니다 ✨`, 5000);
+            mode = 'login'; syncAuthUI();
+          }
+          return;
+        }
+        if (!username || !password) return toast('아이디와 비밀번호를 입력해 주세요');
+        if (mode === 'reg' && (!realName || !phone || !birthdate)) return toast('이름, 전화번호, 생년월일을 모두 입력해 주세요');
         const path = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
-        const d = await apiFetch(path, { method: 'POST', body: JSON.stringify({ username, password }) });
+        const payload = mode === 'reg' ? { username, password, realName, phone, birthdate } : { username, password };
+        const d = await apiFetch(path, { method: 'POST', body: JSON.stringify(payload) });
         AUTH.token = d.token; AUTH.user = d.user; saveAuth();
+        S.settings.guestStarted = true; save();
         await syncFromServer();
-        closeModal(); render(); toast(`${d.user.username}님 환영해요 ✨`);
+        closeModal(); render(); toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
       } catch (e) { toast(e.message); }
     };
-    bindEnterFlow($('#modalBox'), () => [$('#aId'), $('#aPw'), $('#aSrv')], () => $('#aGo').click());
     setTimeout(() => $('#aId')?.focus(), 60);
   }
   // ---------- 원터치 즐겨찾기 / 카테고리 예산 / 결제 알림 자동수집 ----------
@@ -2556,7 +2609,7 @@
     };
   }
 
-  $('#authBtn').onclick = openAuthModal;
+  $('#authBtn').onclick = () => openAuthModal(false);
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
   syncDailyReminder(false);
@@ -2800,5 +2853,6 @@
   $('#prevM').onclick = () => shiftMonth(-1);
   $('#nextM').onclick = () => shiftMonth(1);
   render();
-  if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 350);
+  // 처음 실행 시 음성 테스트 대신 가운데 말콕 로그인/비회원 시작 화면부터 표시
+  if (!AUTH.token && !S.settings.guestStarted) setTimeout(() => openAuthModal(true), 120);
 })();

@@ -37,10 +37,13 @@ export default {
     const path = url.pathname;
 
     try {
-      // 1. 회원가입
+      // 1. 회원가입 (이름·전화번호·생년월일 포함 — 아이디/비밀번호 찾기 지원)
       if (path === '/api/auth/register' && req.method === 'POST') {
-        const { username, password } = await req.json();
+        const { username, password, realName, phone, birthdate } = await req.json();
         const name = String(username || '').trim();
+        const rName = String(realName || '').trim();
+        const ph = String(phone || '').replace(/\D/g, '');
+        const bd = String(birthdate || '').replace(/\D/g, '');
         if (name.length < 2 || String(password || '').length < 4) {
           return json({ error: '아이디는 2자 이상, 비밀번호는 4자 이상이어야 해요' }, 400);
         }
@@ -54,10 +57,42 @@ export default {
         const now = Date.now();
 
         await env.DB.batch([
-          env.DB.prepare('INSERT INTO users (id, username, pw_hash, salt, created_at) VALUES (?, ?, ?, ?, ?)').bind(id, name, pwHash, salt, now),
+          env.DB.prepare('INSERT INTO users (id, username, pw_hash, salt, real_name, phone, birthdate, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(id, name, pwHash, salt, rName, ph, bd, now),
           env.DB.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, id, now + 30 * 86400000)
         ]);
-        return json({ token, user: { id, username: name } });
+        return json({ token, user: { id, username: name, realName: rName } });
+      }
+
+      // 1-2. 아이디 찾기 (이름 + 전화번호 + 생년월일)
+      if (path === '/api/auth/find-id' && req.method === 'POST') {
+        const { realName, phone, birthdate } = await req.json();
+        const rName = String(realName || '').trim();
+        const ph = String(phone || '').replace(/\D/g, '');
+        const bd = String(birthdate || '').replace(/\D/g, '');
+        if (!rName || ph.length < 9 || bd.length < 6) {
+          return json({ error: '이름, 전화번호, 생년월일을 모두 입력해 주세요' }, 400);
+        }
+        const u = await env.DB.prepare('SELECT username FROM users WHERE real_name = ? AND phone = ? AND birthdate = ?').bind(rName, ph, bd).first();
+        if (!u) return json({ error: '일치하는 회원 정보를 찾을 수 없어요' }, 404);
+        return json({ username: u.username });
+      }
+
+      // 1-3. 비밀번호 재설정 (아이디 + 이름 + 전화번호 + 생년월일)
+      if (path === '/api/auth/reset-password' && req.method === 'POST') {
+        const { username, realName, phone, birthdate, newPassword } = await req.json();
+        const name = String(username || '').trim();
+        const rName = String(realName || '').trim();
+        const ph = String(phone || '').replace(/\D/g, '');
+        const bd = String(birthdate || '').replace(/\D/g, '');
+        if (!name || !rName || ph.length < 9 || bd.length < 6 || String(newPassword || '').length < 4) {
+          return json({ error: '모든 정보와 새 비밀번호(4자 이상)를 입력해 주세요' }, 400);
+        }
+        const u = await env.DB.prepare('SELECT id FROM users WHERE username = ? AND real_name = ? AND phone = ? AND birthdate = ?').bind(name, rName, ph, bd).first();
+        if (!u) return json({ error: '일치하는 회원 정보를 찾을 수 없어요' }, 404);
+        const salt = hex(crypto.getRandomValues(new Uint8Array(16)));
+        const pwHash = await hashPassword(String(newPassword), salt);
+        await env.DB.prepare('UPDATE users SET pw_hash = ?, salt = ? WHERE id = ?').bind(pwHash, salt, u.id).run();
+        return json({ ok: true });
       }
 
       // 2. 로그인
