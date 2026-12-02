@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1202.8';
+  const APP_VERSION = 'v1202.9';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -382,6 +382,7 @@
     if (tab === 'admin' && !isAdminUser()) tab = 'calendar';
     document.querySelectorAll('.tab').forEach(e => e.classList.toggle('active', e.id === 'tab-' + tab));
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+    if (typeof syncNavPill === 'function') syncNavPill(false);
     ({ calendar: renderCalendar, list: renderList, stats: renderStats, cards: renderCards, settings: renderSettings, admin: renderAdmin })[tab]();
   }
 
@@ -2637,6 +2638,98 @@
   initPaymentAuto();
   syncDailyReminder(false);
 
+  // ---------- 리퀴드 글래스 슬라이딩 탭 필 (#navPill) + 하단바 직접 드래그 ----------
+  const navEl = $('nav');
+  let navPill = null;
+  if (navEl) {
+    navPill = document.createElement('i');
+    navPill.id = 'navPill';
+    navPill.setAttribute('aria-hidden', 'true');
+    navEl.prepend(navPill);
+  }
+  function visibleNavBtns() {
+    return navEl ? [...navEl.querySelectorAll('button')].filter(b => b.style.display !== 'none') : [];
+  }
+  function setNavPillGeometry(x, w, dragging = false, scale = 1) {
+    if (!navPill) return;
+    navPill.classList.toggle('dragging', !!dragging);
+    navPill.style.width = w + 'px';
+    navPill.style.transform = `translate3d(${x}px, 0, 0) scale(${scale})`;
+  }
+  function syncNavPill(immediate = false) {
+    if (!navPill || !navEl) return;
+    const btns = visibleNavBtns();
+    const active = btns.find(b => b.dataset.tab === tab) || btns[0];
+    if (!active) return;
+    setNavPillGeometry(active.offsetLeft, active.offsetWidth, immediate, 1);
+  }
+  function syncNavPillLerp(fromTab, toTab, progress) {
+    if (!navPill || !navEl) return;
+    const btns = visibleNavBtns();
+    const b1 = btns.find(b => b.dataset.tab === fromTab);
+    const b2 = btns.find(b => b.dataset.tab === toTab);
+    if (!b1 || !b2) return;
+    const p = Math.max(0, Math.min(1, progress));
+    const x = b1.offsetLeft + (b2.offsetLeft - b1.offsetLeft) * p;
+    const w = b1.offsetWidth + (b2.offsetWidth - b1.offsetWidth) * p;
+    setNavPillGeometry(x, w, true, 1 + Math.sin(Math.PI * p) * 0.05);
+  }
+  window.addEventListener('resize', () => syncNavPill(true));
+
+  // 하단 탭바 위를 손가락/마우스로 직접 드래그하면 리퀴드 유리 필이 손가락을 따라 미끄러지며 탭 전환!
+  if (navEl) {
+    let navDrag = null;
+    const getPt = e => (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]) || e;
+    const onNavDown = e => {
+      if (e.type === 'mousedown' && e.button !== 0) return;
+      const btns = visibleNavBtns();
+      if (!btns.length) return;
+      const pt = getPt(e);
+      const rect = navEl.getBoundingClientRect();
+      navDrag = { sx: pt.clientX, rect, btns, moved: false, hoverTab: tab };
+    };
+    const onNavMove = e => {
+      if (!navDrag) return;
+      const pt = getPt(e);
+      if (!navDrag.moved && Math.abs(pt.clientX - navDrag.sx) < 8) return;
+      navDrag.moved = true;
+      if (e.cancelable) e.preventDefault();
+      const btns = navDrag.btns;
+      const first = btns[0], last = btns[btns.length - 1];
+      const relX = pt.clientX - navDrag.rect.left;
+      const pillW = first.offsetWidth;
+      const minX = first.offsetLeft, maxX = last.offsetLeft;
+      const clampedX = Math.max(minX, Math.min(maxX, relX - pillW / 2));
+      setNavPillGeometry(clampedX, pillW, true, 1.06);
+
+      // 손가락 아래 탭 실시간 하이라이트 + 미세 진동
+      let hit = btns[0];
+      for (const b of btns) {
+        if (relX >= b.offsetLeft && relX <= b.offsetLeft + b.offsetWidth) { hit = b; break; }
+      }
+      if (hit && hit.dataset.tab !== navDrag.hoverTab) {
+        navDrag.hoverTab = hit.dataset.tab;
+        haptic(6);
+        btns.forEach(b => b.classList.toggle('on', b === hit));
+      }
+    };
+    const onNavUp = () => {
+      if (!navDrag) return;
+      const d = navDrag;
+      navDrag = null;
+      if (!d.moved) return;
+      if (d.hoverTab && d.hoverTab !== tab) switchTab(d.hoverTab);
+      else syncNavPill(false);
+    };
+    navEl.addEventListener('touchstart', onNavDown, { passive: true });
+    navEl.addEventListener('touchmove', onNavMove, { passive: false });
+    navEl.addEventListener('touchend', onNavUp, { passive: true });
+    navEl.addEventListener('touchcancel', onNavUp, { passive: true });
+    navEl.addEventListener('mousedown', onNavDown);
+    window.addEventListener('mousemove', onNavMove);
+    window.addEventListener('mouseup', onNavUp);
+  }
+
   // ---------- 대각선 종이 말림(Page Curl) & 실시간 손가락 슬라이드 전환 ----------
   const TAB_ORDER = ['calendar', 'list', 'stats', 'cards', 'settings'];
   let curlAnimId = null;
@@ -2839,6 +2932,10 @@
             const cp = stRef.progress || 0;
             const q = stRef.dir >= 0 ? cp : (1 - cp);
             renderCurlFrame(stRef.stageObj, q, stRef.dir, cp);
+            if (stRef.mode === 'tab') {
+              const targetTab = TAB_ORDER[TAB_ORDER.indexOf(stRef.savedTab) + stRef.dir];
+              if (targetTab) syncNavPillLerp(stRef.savedTab, targetTab, cp);
+            }
           });
         }
       }
@@ -2856,6 +2953,7 @@
       const shouldCommit = p >= 0.28 || (p >= 0.08 && flickCommit);
 
       if (shouldCommit) {
+        syncNavPill(false);
         if (st.mode === 'month') {
           const mt = $('#monthTitle');
           if (mt) { void mt.offsetWidth; mt.classList.add(st.dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
@@ -2870,6 +2968,7 @@
           tab = st.savedTab;
           destroyCurlStage();
           render();
+          syncNavPill(false);
         });
       }
     };
