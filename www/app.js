@@ -2137,7 +2137,7 @@
         <label id="aPwLbl">비밀번호</label><input id="aPw" type="password" autocomplete="current-password" placeholder="4자 이상">
       </div>
       <div id="aFindHint" class="note" style="display:none">이름·전화번호·생년월일을 입력하면 아이디를 찾거나, 아이디와 새 비밀번호까지 함께 입력해 비밀번호를 재설정할 수 있어요.</div>
-      ${DEFAULT_SERVER_URL ? '' : `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">⚙️ 서버 주소 설정 (Cloudflare 연결 시)</summary><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev" style="margin-top:6px"></details>`}
+      ${DEFAULT_SERVER_URL ? '' : `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">⚙️ 서버 주소 설정 (AWS 서버 연결 시)</summary><input id="aSrv" value="${esc(srv)}" placeholder="https://내도메인/malkok-api 또는 http://IP:3400" style="margin-top:6px"></details>`}
       <div class="btns" style="margin-top:14px">
         ${isWelcome ? '' : '<button type="button" class="btn gray" id="aCancel">닫기</button>'}
         <button type="button" class="btn" id="aGo">로그인</button>
