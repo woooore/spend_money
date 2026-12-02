@@ -371,8 +371,10 @@
       }
     }
     const cash = !card && /현금/.test(work);
+    const voucher = !card && !cash && /(?:백화점|문화|모바일|신세계|롯데|현대|온누리)?\s*상품권/.test(work);
+    const gifticon = !card && !cash && !voucher && /(?:기프티콘|기프트콘|모바일\s*쿠폰|교환권)/.test(work);
     let usedDefault = false;
-    if (!card && !cash && ctx.defaultCardId && !INCOME_WORDS.some(w => text.includes(w))) {
+    if (!card && !cash && !voucher && !gifticon && ctx.defaultCardId && !INCOME_WORDS.some(w => text.includes(w))) {
       card = cards.find(c => c.id === ctx.defaultCardId) || null;
       usedDefault = !!card;
     }
@@ -457,7 +459,7 @@
     // 메모: 군더더기 서술어·조사·연결어미 정리
     const KEEP_DO_NOUNS = /^(?:포도|제주도|강원도|여의도|울릉도|독도|완도|진도|영도|거제도|안면도|강화도|대부도|선유도|태권도|검도|유도|철도|편도|중도|연도|용도|인도|지도|파도|기도|복도)$/;
     let memo = work
-      .replace(/(?:체크|신용)?\s*카드(?:로|으로)?|현금(?:으로|로)?/g, ' ')
+      .replace(/(?:체크|신용)?\s*카드(?:로|으로)?|현금(?:으로|로)?|(?:백화점|문화|모바일|신세계|롯데|현대|온누리)?\s*상품권(?:으로|로)?|(?:기프티콘|기프트콘|모바일\s*쿠폰|교환권)(?:으로|로)?/g, ' ')
       .replace(/(?:주고|사|시켜)\s*(?:먹었어(?:요)?|마셨어(?:요)?|샀어(?:요)?|먹고|마시고)/g, ' ')
       .replace(/타고\s*왔어(?:요)?|하고\s*왔어(?:요)?|다녀왔어(?:요)?/g, ' ')
       .replace(/(?:에\s*)?(?:가서|들러서|갔다가|들렀다가)(?=\s|$)/g, ' ')
@@ -494,7 +496,7 @@
       interestRate: (type === 'expense' && installment > 1 && interestMode !== 'free') ? interestRate : 0,
       freeMonths: (type === 'expense' && installment > 1 && interestMode === 'partial') ? freeMonths : 0,
       cardId: card ? card.id : null,
-      payment: card ? 'card' : (cash ? 'cash' : 'none'),
+      payment: card ? 'card' : (cash ? 'cash' : (voucher ? 'voucher' : (gifticon ? 'gifticon' : 'none'))),
       splitCount: splitCount >= 2 ? splitCount : undefined,
       myShare: myShare != null ? myShare : undefined,
       mood: (type === 'expense' && mood) ? mood : undefined,

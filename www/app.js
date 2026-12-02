@@ -1,6 +1,16 @@
 (() => {
-  const APP_VERSION = 'v1202.3';
+  const APP_VERSION = 'v1202.4';
   const $ = (s, r = document) => r.querySelector(s);
+  const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
+  const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
+  const payLabelOf = t => {
+    const c = cardOf(t && t.cardId);
+    if (c) return (c.emoji || '💳') + (c.nickname || c.name);
+    if (t && t.payment === 'cash') return '💵현금';
+    if (t && t.payment === 'voucher') return '🎟️상품권';
+    if (t && t.payment === 'gifticon') return '🎁기프티콘';
+    return '';
+  };
   const KEY = 'howSpendMoney.v1';
   const AUTH_KEY = 'howSpendMoney.auth.v1';
   // 말콕 전용 백엔드 API 서버 주소 (고정 연결 — 사용자 화면에 서버 주소 칸 숨김)
@@ -367,14 +377,16 @@
       fBar.innerHTML = '';
     }
 
+    const adminBtn = $('#adminNavBtn');
+    if (adminBtn) adminBtn.style.display = isAdminUser() ? '' : 'none';
+    if (tab === 'admin' && !isAdminUser()) tab = 'calendar';
     document.querySelectorAll('.tab').forEach(e => e.classList.toggle('active', e.id === 'tab-' + tab));
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-    ({ calendar: renderCalendar, list: renderList, stats: renderStats, cards: renderCards, settings: renderSettings })[tab]();
+    ({ calendar: renderCalendar, list: renderList, stats: renderStats, cards: renderCards, settings: renderSettings, admin: renderAdmin })[tab]();
   }
 
   function txRow(t) {
-    const c = cardOf(t.cardId);
-    const pay = c ? (c.emoji || '💳') + (c.nickname || c.name) : (t.payment === 'cash' ? '💵현금' : '');
+    const pay = payLabelOf(t);
     const feeTxt = t.interestFee > 0 ? ` · 이자 ${won(t.interestFee)} 포함` : '';
     const isSplit = t.type === 'expense' && t.myShare != null && t.myShare < t.amount;
     const eff = effectiveAmount(t);
@@ -695,60 +707,66 @@
     const el = $('#tab-cards');
     const st = cardStats(curKey(), prevKey());
     let h = '<div class="box"><h3>💳 내 카드</h3>';
-    if (!S.cards.length) h += '<div class="empty">카드를 등록하면 포인트/절약 분석을 볼 수 있어요</div>';
+    if (!S.cards.length) h += '<div class="empty">카드를 등록해 결제일과 이번 달 결제 예정액을 관리하세요</div>';
     S.cards.forEach(c => {
       const s = st[c.id];
-      const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제 예정` : '이번 달 결제 예정';
+      const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제 예정` : '이번 달 사용액';
       const subParts = [];
       if (s.instSpend) subParts.push(`할부 ${won(s.instSpend)}`);
       if (s.recSpend) subParts.push(`고정비 ${won(s.recSpend)}`);
       h += `<div class="tx" data-card="${c.id}"><div class="avatar" style="background:${c.color || '#ffd6e0'}">${c.emoji || (c.kind === 'check' ? '🏧' : '💳')}</div><div class="mid">
         <div><b>${esc(c.nickname || c.name)}</b>${c.isDefault ? '<span class="badge">⭐ 기본</span>' : ''}<span class="badge">${esc(c.company || '')} ${esc(c.name)}</span><span class="badge">${c.kind === 'check' ? '체크' : '신용'}</span></div>
-        <small>${payDateInfo} <b class="exp">${won(s.spend)}</b>${subParts.length ? ' (' + subParts.join(' · ') + ')' : ''}</small><br>
-        <small>예상 적립/할인 <b class="inc">${won(s.pts)}</b>${c.cap ? ' (한도 ' + won(c.cap) + ')' : ''}</small>
-        ${c.minSpend ? `<br><small style="color:${s.eligible ? 'var(--inc)' : 'var(--exp)'}">전월실적 ${won(s.prev)} / ${won(c.minSpend)} ${s.eligible ? '✔ 충족' : '✖ 미충족 (혜택 못 받을 수 있어요)'}</small>` : ''}
+        <small>${payDateInfo} <b class="exp">${won(s.spend)}</b>${subParts.length ? ' (' + subParts.join(' · ') + ')' : ''}</small>
       </div></div>`;
     });
     h += '<div class="btns"><button class="btn" id="addCard">+ 카드 추가</button></div></div>';
-
-    // 절약 분석
-    const txs = monthTxs(curKey()).filter(t => t.type === 'expense');
-    const totalPts = Object.values(st).reduce((a, s) => a + s.pts, 0);
-    h += `<div class="box"><h3>💡 절약 분석</h3>`;
-    if (S.cards.length) {
-      h += `<div class="tip good">이번 달 카드로 받은 예상 포인트/할인: <b>${won(totalPts)}</b></div>`;
-      const byCat = {};
-      txs.forEach(t => {
-        const used = cardOf(t.cardId);
-        const usedRate = used ? rateOf(used, t.category) : 0;
-        let best = null;
-        S.cards.forEach(c => { const r = rateOf(c, t.category); if (!best || r > best.r) best = { c, r }; });
-        if (best && best.r > usedRate) {
-          const o = byCat[t.category] ||= { gain: 0, spend: 0, best, usedRate: 0, n: 0 };
-          o.gain += t.amount * (best.r - usedRate) / 100; o.spend += t.amount; o.n++;
-        }
-      });
-      const recs = Object.entries(byCat).sort((a, b) => b[1].gain - a[1].gain);
-      let totalGain = 0;
-      recs.forEach(([cat, o]) => {
-        totalGain += o.gain;
-        h += `<div class="tip"><b>${ICON[cat] || ''} ${cat}</b> ${won(o.spend)} 사용 → <b>${esc(o.best.c.nickname || o.best.c.name)}</b> (${o.best.r}%)로 결제했다면 <b>${won(o.gain)}</b> 더 절약!</div>`;
-      });
-      if (recs.length) h += `<div class="tip">총 <b>${won(totalGain)}</b>을 더 아낄 수 있었어요.</div>`;
-      else if (txs.length) h += '<div class="tip good">카드를 잘 활용하고 있어요! 더 유리한 카드가 없어요 👍</div>';
-      const cashSpend = txs.filter(t => !t.cardId).reduce((a, t) => a + t.amount, 0);
-      if (cashSpend) h += `<div class="tip">카드 없이(현금/미지정) 쓴 금액 ${won(cashSpend)} — 카드로 결제하면 포인트를 받을 수 있어요.</div>`;
-      // 카테고리별 최고 카드 표
-      h += '<h3 style="margin-top:12px">카테고리별 추천 카드</h3>';
-      EXP_CATS.filter(c => c !== '기타지출').forEach(cat => {
-        let best = null; S.cards.forEach(c => { const r = rateOf(c, cat); if (!best || r > best.r) best = { c, r }; });
-        if (best && best.r > 0) h += `<div class="row"><span class="l">${ICON[cat]} ${cat}</span><span style="flex:1">${esc(best.c.nickname || best.c.name)}</span><span class="r inc">${best.r}%</span></div>`;
-      });
-    } else h += '<div class="empty">카드를 등록해 주세요</div>';
-    h += '</div>';
     el.innerHTML = h;
     $('#addCard').onclick = () => openCardForm();
     el.querySelectorAll('[data-card]').forEach(e => e.onclick = () => openCardForm(cardOf(e.dataset.card)));
+  }
+
+  let adminCache = null;
+  let adminQuery = '';
+  function renderAdmin() {
+    const el = $('#tab-admin');
+    if (!isAdminUser()) { el.innerHTML = '<div class="empty">관리자 권한이 필요해요</div>'; return; }
+    if (!adminCache) {
+      el.innerHTML = '<div class="box"><h3>🛡️ 관리자 · 사용자 DB</h3><div class="empty">서버에서 사용자 DB를 불러오는 중...</div></div>';
+      apiFetch('/api/admin/overview').then(d => { adminCache = d; if (tab === 'admin') renderAdmin(); })
+        .catch(e => { el.innerHTML = `<div class="box"><h3>🛡️ 관리자 · 사용자 DB</h3><div class="tip">${esc(e.message)}</div><div class="btns"><button class="btn" id="admRetry">다시 불러오기</button></div></div>`; $('#admRetry').onclick = () => { adminCache = null; renderAdmin(); }; });
+      return;
+    }
+    const st = adminCache.stats || { userCount: 0, familyCount: 0, totalTxs: 0 };
+    const q = adminQuery.trim().toLowerCase();
+    const users = (adminCache.users || []).filter(u => !q || `${u.username} ${u.realName} ${u.phone} ${u.familyCode}`.toLowerCase().includes(q));
+    const fams = adminCache.families || [];
+    el.innerHTML = `<div class="box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">🛡️ 관리자 · 사용자 DB</h3>
+        <button type="button" class="chip" id="admRefresh">🔄 새로고침</button>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:12px">
+        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">전체 회원</small><div style="font-size:18px;font-weight:700">${st.userCount}명</div></div>
+        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">전체 내역</small><div style="font-size:18px;font-weight:700">${st.totalTxs}건</div></div>
+        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">가족 방</small><div style="font-size:18px;font-weight:700">${st.familyCount}개</div></div>
+      </div>
+      <input id="admQ" placeholder="🔍 아이디·이름·전화번호·가족코드 검색" value="${esc(adminQuery)}" style="margin-bottom:10px">
+      ${users.length ? users.map(u => `<div class="tx" style="cursor:default">
+        <div class="ic">${u.role === 'admin' ? '🛡️' : '👤'}</div>
+        <div class="mid">
+          <div><b>${esc(u.username)}</b>${u.realName ? ` (${esc(u.realName)})` : ''}${u.role === 'admin' ? '<span class="badge">관리자</span>' : ''}${u.familyCode ? `<span class="badge">👨‍👩‍👧${esc(u.familyCode)}</span>` : ''}</div>
+          <small>${u.phone ? esc(u.phone) + ' · ' : ''}${u.birthdate ? esc(u.birthdate) + ' · ' : ''}내역 ${u.txCount}건 · 카드 ${u.cardCount}장</small>
+        </div>
+        <div class="amt exp" style="font-size:13px">${won(u.totalExpense)}</div>
+      </div>`).join('') : '<div class="empty">검색 결과가 없어요</div>'}
+    </div>
+    ${fams.length ? `<div class="box"><h3>👨‍👩‍👧 가족 방 목록 (${fams.length})</h3>${fams.map(f => `<div class="tx" style="cursor:default">
+      <div class="ic">🏠</div>
+      <div class="mid"><div><b>${esc(f.name)}</b> <span class="badge">${esc(f.code)}</span></div>
+      <small>${f.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 공동 내역 ${f.txCount}건</small></div>
+    </div>`).join('')}</div>` : ''}`;
+    $('#admRefresh').onclick = () => { haptic(10); adminCache = null; renderAdmin(); };
+    $('#admQ').oninput = e => { adminQuery = e.target.value; renderAdmin(); const inp = $('#admQ'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
   }
 
   function catChip(c) {
@@ -864,8 +882,6 @@
       <label>월급 (음성으로 "월급 들어왔어" 라고 하면 자동 입력돼요)</label><div class="amt-box"><input id="sSalary" type="text" inputmode="numeric" value="${fmtMoney(S.settings.salary)}" placeholder="0"><span class="unit">원</span></div>
       <label>월 예산</label><div class="amt-box"><input id="sBudget" type="text" inputmode="numeric" value="${fmtMoney(S.settings.budget)}" placeholder="0"><span class="unit">원</span></div>
       <label>📅 월 시작일 (월급날 기준, 1~28일 · 기본 1일)</label><input id="sStartDay" type="number" inputmode="numeric" min="1" max="28" value="${getStartDay()}">
-      <label>🤖 AI 영수증 분석 키 (Gemini API Key · 선택)</label><input id="sGemini" type="password" value="${esc(S.settings.geminiKey || '')}" placeholder="앱 버전은 내장 오프라인 AI가 자동 동작해요">
-      <p class="muted" style="margin:6px 0 0"><a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--accent)">Google AI Studio에서 무료 API 키 발급</a> · 웹 브라우저에서 AI 분석을 쓸 때만 필요해요</p>
       <div class="btns"><button class="btn" id="sSave">저장</button></div></div>
     <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">카테고리 · 자동 분류 단어</h3><button class="chip" id="addCat">+ 새 카테고리</button></div>
       <p class="muted" style="margin:0 0 8px">카테고리를 눌러 단어를 등록하세요. 예: 교회·헌금·십일조 → ⛪ 헌금</p>
@@ -915,13 +931,13 @@
     bindMoneyInput($('#sSalary'));
     bindMoneyInput($('#sBudget'));
     $('#sSave').onclick = () => {
+      haptic(15);
       S.settings.salary = moneyVal($('#sSalary'));
       S.settings.budget = moneyVal($('#sBudget'));
       S.settings.monthStartDay = Math.min(28, Math.max(1, +$('#sStartDay').value || 1));
-      S.settings.geminiKey = $('#sGemini').value.trim();
       save(); toast('저장됐어요'); render();
     };
-    bindEnterFlow($('#sBasicBox'), () => [$('#sSalary'), $('#sBudget'), $('#sStartDay'), $('#sGemini')], () => $('#sSave').click());
+    bindEnterFlow($('#sBasicBox'), () => [$('#sSalary'), $('#sBudget'), $('#sStartDay')], () => $('#sSave').click());
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
   }
 
@@ -1060,7 +1076,7 @@
 
     let type = t.type;
     let selCat = t.category || (type === 'income' ? '급여' : '식비');
-    let selPay = t.cardId ? t.cardId : (t.payment === 'cash' ? 'cash' : 'none');
+    let selPay = t.cardId ? t.cardId : (['cash', 'voucher', 'gifticon'].includes(t.payment) ? t.payment : 'none');
     let selInst = initInst;
     let instMode = t.interestMode || (t.interestFree === false ? 'paid' : 'free');
     let freeMonths = t.freeMonths || 3;
@@ -1075,6 +1091,8 @@
       const opts = [
         ...S.cards.map(c => ({ v: c.id, lb: `${c.emoji || '💳'} ${esc(c.nickname || c.name)}` })),
         { v: 'cash', lb: '💵 현금' },
+        { v: 'voucher', lb: '🎟️ 상품권' },
+        { v: 'gifticon', lb: '🎁 기프티콘' },
         { v: 'none', lb: '선택 안 함' }
       ];
       if (!opts.some(o => o.v === selPay)) selPay = 'none';
@@ -1232,7 +1250,7 @@
       };
       $('#fPayChips').addEventListener('click', () => setTimeout(syncRecUI, 0));
       updateInst(false);
-      $('#fPhoto').onclick = () => { closeModal(); $('#receiptFile').click(); };
+      $('#fPhoto').onclick = () => { closeModal(); pickReceiptPhoto(); };
       $('#fVoice').onclick = () => {
         closeModal();
         startVoiceSession(text => {
@@ -1438,69 +1456,36 @@
   function openCardForm(c) {
     const isNew = !c;
     const DB = window.CARD_DB;
-    c = c || { id: uid(), company: '', name: '', nickname: '', emoji: DB.emojis[Math.floor(Math.random() * DB.emojis.length)], color: DB.colors[Math.floor(Math.random() * DB.colors.length)], kind: 'credit', defaultRate: 0.5, rules: {}, minSpend: 0, cap: 0 };
+    c = c || { id: uid(), company: '', name: '', nickname: '', emoji: '💳', color: DB.colors[Math.floor(Math.random() * DB.colors.length)], kind: 'credit', payDay: 0 };
     let selKind = c.kind || 'credit';
-    openModal(`<h3 style="margin-top:0">${isNew ? '🐣 새 카드 등록' : '✏️ 카드 수정'}</h3>
-      <div class="box" style="background:var(--surface2);box-shadow:none">
-        <b>✨ 카드사/카드 고르면 혜택이 자동으로 채워져요</b>
-        <label>카드사</label><select id="cCompany"><option value="">선택</option>${DB.companies.map(x => `<option ${x === c.company ? 'selected' : ''}>${x}</option>`).join('')}</select>
-        <label>카드 종류</label><select id="cPreset"><option value="">직접 입력</option></select>
-        <div id="cNote" class="note" style="display:none"></div>
-        <div style="margin-top:6px"><a id="cSearch" href="#" target="_blank" class="muted">🔍 목록에 없다면 웹에서 혜택 검색하기</a></div>
-      </div>
-      <label>카드 이름</label><input id="cName" value="${esc(c.name)}" placeholder="예: iD ON 카드">
-      <label>별명 🎤 (음성으로 부를 이름)</label><input id="cNick" value="${esc(c.nickname)}" placeholder="예: 콩이, 삼성이">
-      <div class="chips" id="cNickChips">${DB.nicknames.map(n => `<button type="button" class="chip" tabindex="-1">${n}</button>`).join('')}</div>
-      <div class="step-box"><label>캐릭터</label><div class="chips" id="cEmoji" data-choice-group>${DB.emojis.map(e => `<button type="button" class="chip em ${e === c.emoji ? 'on' : ''}" data-e="${e}">${e}</button>`).join('')}</div></div>
-      <div class="step-box"><label>카드 색상</label><div class="chips" id="cColor" data-choice-group>${DB.colors.map(x => `<button type="button" class="sw ${x === c.color ? 'on' : ''}" data-c="${x}" style="background:${x}"></button>`).join('')}</div></div>
+    openModal(`<h3 style="margin-top:0">${isNew ? '💳 새 카드 등록' : '✏️ 카드 수정'}</h3>
+      <label>카드사</label><select id="cCompany"><option value="">선택</option>${DB.companies.map(x => `<option ${x === c.company ? 'selected' : ''}>${x}</option>`).join('')}</select>
+      <label>카드 명칭</label><input id="cName" value="${esc(c.name)}" placeholder="예: 삼성 iD 카드, 현대 M카드">
+      <label>별명 🎤 (음성으로 부를 이름 · 선택)</label><input id="cNick" value="${esc(c.nickname)}" placeholder="예: 삼성이, 현대이">
       <div class="step-box"><label>종류</label><div class="seg" id="cKindSeg" data-choice-group><button type="button" data-k="credit" class="i ${selKind === 'credit' ? 'on' : ''}">신용카드</button><button type="button" data-k="check" class="i ${selKind === 'check' ? 'on' : ''}">체크카드</button></div></div>
-      <label>혜택 (적립/할인율 %, 카테고리별)</label><textarea id="cRules" rows="3" placeholder="기본:0.5, 식비:5, 교통:10, 쇼핑:3">${esc(rulesToStr(c))}</textarea>
-      <label>전월실적 조건 (없으면 0)</label><div class="amt-box"><input id="cMin" type="text" inputmode="numeric" value="${fmtMoney(c.minSpend)}" placeholder="0"><span class="unit">원</span></div>
-      <label>월 적립/할인 한도 (없으면 0)</label><div class="amt-box"><input id="cCap" type="text" inputmode="numeric" value="${fmtMoney(c.cap)}" placeholder="0"><span class="unit">원</span></div>
-      <label>카드 결제일 (매월 1~28일, 할부 시 이 날짜에 자동 기록 · 없으면 0)</label><input id="cPayDay" type="number" inputmode="numeric" min="0" max="28" value="${c.payDay || 0}">
-      <label style="display:flex;align-items:center;gap:8px;margin-top:16px;color:var(--txt);font-size:14px"><input type="checkbox" id="cDef" style="width:auto" ${c.isDefault ? 'checked' : ''}> ⭐ 기본 카드로 설정 (카드를 말하지 않으면 이 카드로 결제한 걸로 기록)</label>
+      <label>카드 결제일 (매월 1~28일 · 할부/고정비 자동 기록용, 없으면 0)</label><input id="cPayDay" type="number" inputmode="numeric" min="0" max="28" value="${c.payDay || 0}">
+      <label style="display:flex;align-items:center;gap:8px;margin-top:16px;color:var(--txt);font-size:14px"><input type="checkbox" id="cDef" style="width:auto" ${c.isDefault ? 'checked' : ''}> ⭐ 기본 카드로 설정 (카드를 말하지 않으면 이 카드로 기록)</label>
       <div class="btns">${isNew ? '' : '<button type="button" class="btn red" id="cDel">삭제</button>'}<button type="button" class="btn gray" id="cCancel">취소</button><button type="button" class="btn" id="cSave">저장</button></div>`);
     $('#cCancel').onclick = closeModal;
-    bindMoneyInput($('#cMin'));
-    bindMoneyInput($('#cCap'));
-    const setKindUI = k => {
-      selKind = k;
-      document.querySelectorAll('#cKindSeg button').forEach(b => b.classList.toggle('on', b.dataset.k === selKind));
+    $('#cKindSeg').onclick = e => {
+      const b = e.target.closest('[data-k]'); if (!b) return;
+      selKind = b.dataset.k;
+      document.querySelectorAll('#cKindSeg button').forEach(x => x.classList.toggle('on', x.dataset.k === selKind));
     };
-    $('#cKindSeg').onclick = e => { const b = e.target.closest('[data-k]'); if (b) setKindUI(b.dataset.k); };
-    const refreshPresets = () => {
-      const co = $('#cCompany').value;
-      $('#cPreset').innerHTML = '<option value="">직접 입력</option>' + DB.cards.map((p, i) => [p, i]).filter(([p]) => !co || p.company === co).map(([p, i]) => `<option value="${i}">${p.kind === 'check' ? '🏧' : '💳'} ${p.name}</option>`).join('');
-      const q = encodeURIComponent((co || '') + ' ' + ($('#cName').value || '') + ' 혜택 전월실적');
-      $('#cSearch').href = 'https://www.google.com/search?q=' + q;
-    };
-    refreshPresets();
-    $('#cCompany').onchange = refreshPresets;
-    $('#cName').oninput = refreshPresets;
-    $('#cPreset').onchange = () => {
-      const p = DB.cards[$('#cPreset').value]; if (!p) { $('#cNote').style.display = 'none'; return; }
-      $('#cName').value = p.name; setKindUI(p.kind); $('#cCompany').value = p.company;
-      $('#cRules').value = rulesToStr(p); $('#cMin').value = fmtMoney(p.minSpend); $('#cCap').value = fmtMoney(p.cap);
-      $('#cNote').style.display = 'block'; $('#cNote').textContent = '📌 ' + p.note + ' (참고용 · ' + DB.checked + ' 기준, 정확한 조건은 카드사에서 확인!)';
-      if (!$('#cNick').value) $('#cNick').value = p.company.replace(/카드|뱅크/g, '') + '이';
-      toast('혜택을 불러왔어요 ✨');
-      $('#cNick').focus();
-    };
-    $('#cNickChips').onclick = e => { if (e.target.classList.contains('chip')) { $('#cNick').value = e.target.textContent; $('#cNick').focus(); } };
-    $('#cEmoji').onclick = e => { const b = e.target.closest('[data-e]'); if (!b) return; c.emoji = b.dataset.e; document.querySelectorAll('#cEmoji .chip').forEach(x => x.classList.toggle('on', x === b)); };
-    $('#cColor').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; c.color = b.dataset.c; document.querySelectorAll('#cColor .sw').forEach(x => x.classList.toggle('on', x === b)); };
     if (!isNew) $('#cDel').onclick = () => { if (confirm('카드를 삭제할까요? (기존 내역은 유지)')) { S.cards = S.cards.filter(x => x.id !== c.id); S.txs.forEach(t => { if (t.cardId === c.id) { t.cardId = null; t.payment = 'none'; } }); save(); closeModal(); render(); } };
     $('#cSave').onclick = () => {
-      if (!$('#cName').value.trim()) { $('#cName').focus(); return toast('카드 이름을 입력해 주세요'); }
-      const { rules, def } = parseRules($('#cRules').value);
-      Object.assign(c, { company: $('#cCompany').value, name: $('#cName').value.trim(), nickname: $('#cNick').value.trim(), kind: selKind, rules, defaultRate: def, minSpend: moneyVal($('#cMin')), cap: moneyVal($('#cCap')), payDay: Math.min(28, Math.max(0, +$('#cPayDay').value || 0)) });
+      if (!$('#cName').value.trim()) { $('#cName').focus(); return toast('카드 명칭을 입력해 주세요'); }
+      haptic(15);
+      const co = $('#cCompany').value;
+      const nick = $('#cNick').value.trim() || (co ? co.replace(/카드|뱅크/g, '') + '이' : '');
+      Object.assign(c, { company: co, name: $('#cName').value.trim(), nickname: nick, kind: selKind, payDay: Math.min(28, Math.max(0, +$('#cPayDay').value || 0)) });
       if (isNew) S.cards.push(c);
       c.isDefault = $('#cDef').checked;
       if (c.isDefault) S.cards.forEach(x => { if (x.id !== c.id) x.isDefault = false; });
       else if (S.cards.length === 1) c.isDefault = true;
       save(); closeModal(); render();
     };
-    bindEnterFlow($('#modalBox'), () => [$('#cCompany'), $('#cPreset'), $('#cName'), $('#cNick'), $('#cEmoji'), $('#cColor'), $('#cKindSeg'), $('#cRules'), $('#cMin'), $('#cCap'), $('#cPayDay')], () => $('#cSave').click());
+    bindEnterFlow($('#modalBox'), () => [$('#cCompany'), $('#cName'), $('#cNick'), $('#cKindSeg'), $('#cPayDay')], () => $('#cSave').click());
   }
 
   // ---------- 음성 (앱 네이티브 SpeechRecognizer 우선 + 웹 SpeechRecognition + 실시간 시트) ----------
@@ -1543,8 +1528,7 @@
     });
 
     function fmtItemLine(p) {
-      const c = cardOf(p.cardId);
-      const cardStr = c ? `${c.emoji || '💳'}${esc(c.nickname || c.name)}` : (p.payment === 'cash' ? '💵현금' : '');
+      const cardStr = esc(payLabelOf(p));
       const recStr = p.isRecurring ? ` · <b>🔁매달(${p.recurringDayMode === 'cardPayDay' ? '카드결제일' : ((p.recurringDay >= 31 ? '말일' : p.recurringDay + '일'))})</b>` : '';
       const splitStr = (p.myShare != null && p.myShare < p.amount) ? ` · <b>🤝${p.splitCount ? p.splitCount + '빵 ' : '정산 '}내 몫 ${won(p.myShare)}</b>` : '';
       const moodStr = p.mood === 'impulse' ? ' · <b class="exp">😅아까움</b>' : (p.mood === 'good' ? ' · <b class="inc">👍잘씀</b>' : '');
@@ -1806,7 +1790,9 @@
       const recTag = p.isRecurring ? ` · 🔁매달(${p.recurringDayMode === 'cardPayDay' && c?.payDay ? `결제일 ${c.payDay}일` : (p.recurringDay >= 31 ? '말일' : (p.recurringDay || nowKST().getDate()) + '일')})` : '';
       const instTag = n > 1 ? ` (${n}개월${p._totalFee > 0 ? ` · 이자+${won(p._totalFee)}` : ' 무이자'})` : '';
       const spTag = (p.myShare != null && p.myShare < p.amount) ? ` · 🤝내 몫 ${won(p.myShare)}` : '';
-      t.innerHTML = `✅ ${p.date.slice(5)} · ${esc(p.memo)} · ${p.category}${recTag}${instTag}${spTag} · ${p.type === 'income' ? '+' : '-'}${won(p.amount)}${c ? ' · ' + (c.emoji || '💳') + esc(c.nickname || c.name) : (p.payment === 'cash' ? ' · 💵현금' : '')}<br><small>"${esc(text)}"</small> <button id="undoV" class="chip">되돌리기</button>`;
+      const payStr = payLabelOf(p);
+      haptic(20);
+      t.innerHTML = `✅ ${p.date.slice(5)} · ${esc(p.memo)} · ${p.category}${recTag}${instTag}${spTag} · ${p.type === 'income' ? '+' : '-'}${won(p.amount)}${payStr ? ' · ' + esc(payStr) : ''}<br><small>"${esc(text)}"</small> <button id="undoV" class="chip">되돌리기</button>`;
     } else {
       const sum = valid.reduce((a, x) => a + (x.type === 'income' ? x.amount : -x.amount), 0);
       const summaryNames = valid.map(x => `${esc(x.memo)}(${won(x.amount)})`).join(', ');
@@ -1940,19 +1926,18 @@
       img.src = url;
     });
   }
-  async function scanReceipt(file) {
-    // 1순위: 앱(Capacitor) 내장 오프라인 온디바이스 OCR (인터넷 불필요, API 키 불필요)
+  async function scanReceiptBase64(b64, mimeType) {
     const nativeOcr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OfflineOcr;
     if (nativeOcr) {
       toast('📱 기기 내장 AI로 영수증을 읽고 있어요...', 0);
       try {
-        const b64 = await fileToBase64(file);
         const { text } = await nativeOcr.recognize({ base64: b64 });
         const r = Parser.parseReceipt(text, {
           cards: S.cards, now: nowKST(),
           defaultCardId: (S.cards.find(c => c.isDefault) || {}).id,
           keywords: S.keywords
         });
+        haptic(20);
         if (r.batch && r.batch.length) {
           toast(`📱 오프라인 인식으로 ${r.batch.length}건을 읽어왔어요 ✨`);
           return openBatchForm(r.batch, '📱 기기 내장 온디바이스 OCR (오프라인)');
@@ -1963,23 +1948,50 @@
         toast('내장 OCR 오류: ' + (err.message || err));
       }
     }
+    const blob = await fetch(`data:${mimeType || 'image/jpeg'};base64,${b64}`).then(r => r.blob());
+    return scanReceipt(blob);
+  }
+
+  async function pickReceiptPhoto() {
+    haptic(10);
+    const gp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.GalleryPicker;
+    if (gp) {
+      try {
+        const r = await gp.pickImage();
+        if (r && !r.cancelled && r.base64) {
+          await scanReceiptBase64(r.base64, r.mimeType);
+        }
+      } catch (e) {
+        toast('갤러리를 열 수 없어요: ' + (e.message || e));
+      }
+      return;
+    }
+    $('#receiptFile').click();
+  }
+
+  async function scanReceipt(file) {
+    // 1순위: 앱(Capacitor) 내장 오프라인 온디바이스 OCR (인터넷 불필요, API 키 불필요)
+    const nativeOcr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.OfflineOcr;
+    if (nativeOcr) {
+      const b64 = await fileToBase64(file);
+      return scanReceiptBase64(b64, file.type || 'image/jpeg');
+    }
 
     let aiErr = '';
     const srv = getServerUrl();
-    const key = S.settings.geminiKey || ($('#sGemini') ? $('#sGemini').value.trim() : '');
-    if (srv || key) {
-      toast('🤖 AI가 영수증을 분석하고 있어요...', 0);
+    if (srv) {
+      toast('🤖 영수증을 분석하고 있어요...', 0);
       try {
-        const items = srv ? await analyzeWithServer(file) : await analyzeWithGemini(file, key);
+        const items = await analyzeWithServer(file);
+        haptic(20);
         if (items.length >= 2) {
-          toast(`🤖 AI가 ${items.length}건을 정확히 읽어왔어요 ✨`);
-          return openBatchForm(items, '🤖 Gemini AI 분석');
+          toast(`🤖 ${items.length}건을 읽어왔어요 ✨`);
+          return openBatchForm(items, '🤖 서버 AI 영수증 분석');
         }
-        toast('🤖 AI가 영수증을 읽어왔어요 ✨');
+        toast('🤖 영수증을 읽어왔어요 ✨');
         return openForm(null, items[0]);
       } catch (err) {
-        aiErr = err.name === 'AbortError' ? '응답 시간 초과(20초)' : (err.message || String(err));
-        toast('AI 분석 실패 → 기본 OCR로 시도할게요', 0);
+        aiErr = err.name === 'AbortError' ? '응답 시간 초과' : (err.message || String(err));
       }
     }
     toast('🔍 영수증 글자를 읽고 있어요... (첫 실행은 5~10초 걸릴 수 있어요)', 0);
@@ -1994,9 +2006,7 @@
         defaultCardId: (S.cards.find(c => c.isDefault) || {}).id,
         keywords: S.keywords
       });
-      const note = aiErr
-        ? `⚠️ AI 실패(${aiErr}) → 기본 OCR로 읽었어요`
-        : '🔍 기본 OCR 결과예요 · ⚙️ 설정에 무료 Gemini API 키를 넣으면 훨씬 정확해져요';
+      const note = '🔍 기본 OCR로 읽었어요 · 내용을 확인 후 저장해 주세요';
       if (r.batch && r.batch.length) {
         toast(`📋 내역 ${r.batch.length}건을 읽어왔어요! 확인 후 저장해 주세요`);
         openBatchForm(r.batch, note);
@@ -2011,8 +2021,8 @@
   }
   // 카드 이용내역 캡처 / 음성 다건 등 일괄 등록 모달 (항목별 결제수단 유지 지원)
   function openBatchForm(items, sourceNote) {
-    const payValOf = it => it.cardId ? it.cardId : (it.payment === 'cash' ? 'cash' : 'none');
-    const makePayOpts = sel => `<option value="none" ${sel === 'none' ? 'selected' : ''}>미지정</option><option value="cash" ${sel === 'cash' ? 'selected' : ''}>💵 현금</option>` +
+    const payValOf = it => it.cardId ? it.cardId : (['cash', 'voucher', 'gifticon'].includes(it.payment) ? it.payment : 'none');
+    const makePayOpts = sel => `<option value="none" ${sel === 'none' ? 'selected' : ''}>미지정</option><option value="cash" ${sel === 'cash' ? 'selected' : ''}>💵 현금</option><option value="voucher" ${sel === 'voucher' ? 'selected' : ''}>🎟️ 상품권</option><option value="gifticon" ${sel === 'gifticon' ? 'selected' : ''}>🎁 기프티콘</option>` +
       S.cards.map(c => `<option value="${c.id}" ${sel === c.id ? 'selected' : ''}>${c.emoji || '💳'} ${esc(c.nickname || c.name)}</option>`).join('');
     const rows = items.map((it, i) => {
       const cats = it.type === 'income' ? INC_CATS : EXP_CATS;
@@ -2061,7 +2071,7 @@
     };
     bindEnterFlow($('#modalBox'), () => [...$('#modalBox').querySelectorAll('.bDate, .bCat, .bPayRow, .bMemo, .bAmt')], () => $('#bSave').click());
   }
-  $('#photoBtn').onclick = () => $('#receiptFile').click();
+  $('#photoBtn').onclick = () => pickReceiptPhoto();
   $('#receiptFile').onchange = e => {
     const f = e.target.files[0]; e.target.value = '';
     if (f) scanReceipt(f);
@@ -2159,9 +2169,11 @@
     $('#aSeg').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; mode = b.dataset.m; syncAuthUI(); };
     if ($('#aCancel')) $('#aCancel').onclick = closeModal;
     $('#aGuest').onclick = () => {
+      haptic(12);
       S.settings.guestStarted = true;
       save(); closeModal(); render();
       toast('이 기기에 자동 저장돼요! 언제든 우측 상단에서 로그인할 수 있어요 ✨');
+      if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 300);
     };
     $('#aGo').onclick = async () => {
       if ($('#aSrv')) { AUTH.serverUrl = $('#aSrv').value.trim(); saveAuth(); }
@@ -2185,14 +2197,24 @@
           return;
         }
         if (!username || !password) return toast('아이디와 비밀번호를 입력해 주세요');
-        if (mode === 'reg' && (!realName || !phone || !birthdate)) return toast('이름, 전화번호, 생년월일을 모두 입력해 주세요');
-        const path = mode === 'login' ? '/api/auth/login' : '/api/auth/register';
-        const payload = mode === 'reg' ? { username, password, realName, phone, birthdate } : { username, password };
-        const d = await apiFetch(path, { method: 'POST', body: JSON.stringify(payload) });
+        if (mode === 'reg') {
+          if (!realName || !phone || !birthdate) return toast('이름, 전화번호, 생년월일을 모두 입력해 주세요');
+          await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, password, realName, phone, birthdate }) });
+          haptic(20);
+          mode = 'login'; syncAuthUI();
+          $('#aId').value = username;
+          $('#aPw').value = '';
+          $('#aPw').focus();
+          return toast(`회원가입 완료! "${username}" 아이디로 로그인해 주세요 ✨`, 4500);
+        }
+        const d = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+        haptic(20);
         AUTH.token = d.token; AUTH.user = d.user; saveAuth();
         S.settings.guestStarted = true; save();
         await syncFromServer();
-        closeModal(); render(); toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
+        closeModal(); render();
+        toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
+        if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 320);
       } catch (e) { toast(e.message); }
     };
     setTimeout(() => $('#aId')?.focus(), 60);
@@ -2610,6 +2632,7 @@
   }
 
   $('#authBtn').onclick = () => openAuthModal(false);
+  if ($('#helpBtn')) $('#helpBtn').onclick = () => { haptic(10); openVoiceOnboarding(true); };
   if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
   initPaymentAuto();
   syncDailyReminder(false);
@@ -2719,6 +2742,7 @@
   }
 
   function shiftMonth(delta) {
+    haptic(10);
     runWithPageTurn(delta, () => {
       cur.setMonth(cur.getMonth() + delta);
       render();
@@ -2727,6 +2751,7 @@
 
   function switchTab(nextTab) {
     if (!nextTab || nextTab === tab) return;
+    haptic(10);
     const oldIdx = TAB_ORDER.indexOf(tab);
     const newIdx = TAB_ORDER.indexOf(nextTab);
     const dir = newIdx >= oldIdx ? 1 : -1;
@@ -2801,12 +2826,21 @@
         state.lastX = pt.clientX; state.lastT = now;
 
         const w = Math.max(240, mainEl.clientWidth * 0.82);
-        // 반대 방향으로 되돌리면 progress가 0까지 줄어듦
         const rawP = (state.dir === 1 ? -dx : dx) / w;
         const p = Math.max(0, Math.min(0.98, rawP));
         state.progress = p;
-        const q = state.dir >= 0 ? p : (1 - p);
-        renderCurlFrame(state.stageObj, q, state.dir, p);
+        // rAF 스로틀링으로 안드로이드 WebView 드래그 버벅임 제거 (초당 60프레임 고정)
+        if (!state.rafPending) {
+          state.rafPending = true;
+          const stRef = state;
+          requestAnimationFrame(() => {
+            stRef.rafPending = false;
+            if (!stRef.dragging || !stRef.stageObj) return;
+            const cp = stRef.progress || 0;
+            const q = stRef.dir >= 0 ? cp : (1 - cp);
+            renderCurlFrame(stRef.stageObj, q, stRef.dir, cp);
+          });
+        }
       }
     };
 

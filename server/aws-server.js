@@ -41,6 +41,21 @@ function persistDb() {
   fs.renameSync(tmp, DB_FILE);
 }
 
+// 기본 관리자 계정(admin / 0000) 자동 생성
+(function ensureAdminUser() {
+  const exists = Object.values(DB.users).find(u => u.username === 'admin');
+  if (!exists) {
+    const id = 'admin_root';
+    const salt = crypto.randomBytes(16).toString('hex');
+    const pwHash = crypto.pbkdf2Sync('0000', salt, 100000, 32, 'sha256').toString('hex');
+    DB.users[id] = { id, username: 'admin', role: 'admin', pwHash, salt, realName: '관리자', phone: '', birthdate: '', createdAt: Date.now() };
+    persistDb();
+  } else if (exists.role !== 'admin') {
+    exists.role = 'admin';
+    persistDb();
+  }
+})();
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS',
@@ -88,7 +103,7 @@ function getUser(req) {
     return null;
   }
   const u = DB.users[sess.userId];
-  return u ? { id: u.id, username: u.username, realName: u.realName || '', token } : null;
+  return u ? { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user'), token } : null;
 }
 
 function findUserByUsername(username) {
@@ -191,7 +206,48 @@ const server = http.createServer(async (req, res) => {
       const token = crypto.randomBytes(32).toString('hex');
       DB.sessions[token] = { userId: u.id, expiresAt: Date.now() + 30 * 86400000 };
       persistDb();
-      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '' } });
+      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user') } });
+    }
+
+    // 2-2. 관리자 전용 전체 사용자/DB 조회
+    if (p === '/api/admin/overview' && req.method === 'GET') {
+      const u = getUser(req);
+      if (!u || u.role !== 'admin') return sendJson(res, { error: '관리자 권한이 필요해요' }, 403);
+      const users = Object.values(DB.users).map(x => {
+        const ud = DB.userData[x.id];
+        const txs = (ud && ud.payload && Array.isArray(ud.payload.txs)) ? ud.payload.txs : [];
+        const cards = (ud && ud.payload && Array.isArray(ud.payload.cards)) ? ud.payload.cards : [];
+        const fm = DB.familyMembers[x.id];
+        const fam = fm ? DB.families[fm.familyId] : null;
+        return {
+          id: x.id,
+          username: x.username,
+          role: x.role || 'user',
+          realName: x.realName || '',
+          phone: x.phone || '',
+          birthdate: x.birthdate || '',
+          createdAt: x.createdAt || 0,
+          updatedAt: ud ? (ud.updatedAt || 0) : 0,
+          txCount: txs.length,
+          cardCount: cards.length,
+          totalExpense: txs.filter(t => t.type === 'expense').reduce((a, t) => a + (+t.amount || 0), 0),
+          familyCode: fam ? fam.code : ''
+        };
+      }).sort((a, b) => b.createdAt - a.createdAt);
+      const families = Object.values(DB.families).map(f => ({
+        id: f.id, code: f.code, name: f.name,
+        members: getFamilyMembersList(f.id),
+        txCount: (DB.familyData[f.id] && DB.familyData[f.id].payload && DB.familyData[f.id].payload.txs) ? DB.familyData[f.id].payload.txs.length : 0
+      }));
+      return sendJson(res, {
+        stats: {
+          userCount: users.length,
+          familyCount: families.length,
+          totalTxs: users.reduce((a, x) => a + x.txCount, 0)
+        },
+        users,
+        families
+      });
     }
 
     // 3. 로그아웃

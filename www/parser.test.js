@@ -239,5 +239,17 @@ assert.strictEqual(famTx.memberName, '아내');
 assert.strictEqual(famTx.amount, 50000);
 assert.strictEqual(famTx.memo, '마트');
 
+// 상품권 · 기프티콘 결제 테스트
+const vTx = P.parseTransaction('백화점 상품권으로 신발 10만원 결제했어', ctx);
+assert.strictEqual(vTx.payment, 'voucher');
+assert.strictEqual(vTx.cardId, null);
+assert.strictEqual(vTx.amount, 100000);
+assert.strictEqual(vTx.memo, '신발');
+
+const gTx = P.parseTransaction('스타벅스 기프티콘으로 아메리카노 4500원 사용했어', ctx);
+assert.strictEqual(gTx.payment, 'gifticon');
+assert.strictEqual(gTx.cardId, null);
+assert.strictEqual(gTx.amount, 4500);
+
 console.log('MULTI-TX TESTS PASSED!', JSON.stringify(multi1));
 console.log('ALL TESTS PASSED!');
