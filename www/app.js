@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1202.5';
+  const APP_VERSION = 'v1202.6';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -856,18 +856,18 @@
       </label>
       <div style="display:flex;gap:8px;align-items:center">
         <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
-        <button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>
+        ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
       </div></div>
     <div class="box"><h3>📲 결제 알림(푸시·문자) 자동 기록</h3>
       <p class="muted" style="margin:0 0 8px">카드사·토스·카카오페이 결제 알림이 오면 가맹점·금액·할부를 자동으로 읽어 가계부에 1초 만에 기록해요.</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
         <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 결제 알림 자동 기록 켜기
       </label>
-      <div class="btns" style="margin-top:4px">
+      ${(hasNativePayAuto || isAdminUser()) ? `<div class="btns" style="margin-top:4px">
         ${hasNativePayAuto ? '<button class="btn" id="openNotifPerm">알림 접근 권한 설정</button>' : ''}
-        <button class="btn gray" id="testPayNotif">🧪 결제 알림 테스트</button>
-      </div>
-      <p id="payAutoStatus" class="muted" style="margin:6px 0 0">${hasNativePayAuto ? '권한 상태 확인 중...' : '웹 브라우저에서는 [🧪 결제 알림 테스트]로 자동 인식을 바로 체험할 수 있어요.'}</p></div>
+        ${isAdminUser() ? '<button class="btn gray" id="testPayNotif">🧪 결제 알림 테스트</button>' : ''}
+      </div>` : ''}
+      ${hasNativePayAuto ? '<p id="payAutoStatus" class="muted" style="margin:6px 0 0">권한 상태 확인 중...</p>' : ''}</div>
     <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
         <h3 style="margin:0">🔁 매달 고정비 ${recTotal ? `<small class="muted" style="font-weight:500">(월 ${won(recTotal)})</small>` : ''}</h3>
         <button class="chip" id="addRec">+ 고정비 추가</button></div>
@@ -902,7 +902,7 @@
     };
     $('#sRemOn').onchange = applyReminderSetting;
     $('#sRemTime').onchange = applyReminderSetting;
-    $('#sRemTest').onclick = () => {
+    if ($('#sRemTest')) $('#sRemTest').onclick = () => {
       const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
       if (dr) {
         dr.testNow().then(() => toast('상단 알림바를 확인해 보세요 🔔')).catch(e => toast(e.message || '알림 권한을 허용해 주세요'));
@@ -912,7 +912,7 @@
     };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
-    $('#testPayNotif').onclick = openPayAutoTestModal;
+    if ($('#testPayNotif')) $('#testPayNotif').onclick = openPayAutoTestModal;
     if (hasNativePayAuto) {
       $('#openNotifPerm').onclick = () => window.Capacitor.Plugins.PaymentAuto.openSettings().catch(e => toast(e.message));
       window.Capacitor.Plugins.PaymentAuto.isEnabled().then(r => {
