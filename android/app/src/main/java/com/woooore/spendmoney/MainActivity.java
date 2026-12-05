@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PaymentAutoPlugin.class);
         registerPlugin(DailyReminderPlugin.class);
         registerPlugin(GalleryPickerPlugin.class);
+        registerPlugin(BiometricLockPlugin.class);
         super.onCreate(savedInstanceState);
 
         // 안드로이드 상단 상태바 및 하단 시스템 내비게이션(홈/백 버튼) 위로 화면이 정확히 배치되도록 여백 적용

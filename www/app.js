@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1202.9';
+  const APP_VERSION = 'v1205.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -859,6 +859,19 @@
         <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
         ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
       </div></div>
+    <div class="box"><h3>🔒 앱 잠금 (PIN · 지문/Face ID)</h3>
+      ${S.settings.lock && S.settings.lock.enabled
+        ? `<p class="muted" style="margin:0 0 8px">4자리 PIN 잠금이 켜져 있어요. 생체인식 사용 시 지문/얼굴을 먼저 확인하고, 3회 실패하면 PIN 입력으로 전환돼요.</p>
+           <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
+             <input type="checkbox" id="sLockBio" style="width:auto" ${S.settings.lock.biometric ? 'checked' : ''}> 👆 지문 / Face ID 먼저 사용
+           </label>
+           <div class="btns" style="margin-top:4px">
+             <button type="button" class="btn gray" id="sPinChange">PIN 변경</button>
+             <button type="button" class="btn red" id="sLockOff">잠금 끄기</button>
+           </div>`
+        : `<p class="muted" style="margin:0 0 8px">앱을 열 때 4자리 PIN 번호 또는 등록된 지문/Face ID로 안전하게 잠글 수 있어요.</p>
+           <div class="btns" style="margin-top:4px"><button type="button" class="btn" id="sLockOn">🔒 4자리 PIN 잠금 설정</button></div>`}
+    </div>
     <div class="box"><h3>📲 결제 알림(푸시·문자) 자동 기록</h3>
       <p class="muted" style="margin:0 0 8px">카드사·토스·카카오페이 결제 알림이 오면 가맹점·금액·할부를 자동으로 읽어 가계부에 1초 만에 기록해요.</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
@@ -909,6 +922,29 @@
         dr.testNow().then(() => toast('상단 알림바를 확인해 보세요 🔔')).catch(e => toast(e.message || '알림 권한을 허용해 주세요'));
       } else {
         toast('🐣 오늘 가계부 작성하셨나요? (앱에서는 매일 ' + ($('#sRemTime').value || '21:00') + '에 푸시 알림이 떠요)', 4500);
+      }
+    };
+    if ($('#sLockOn')) $('#sLockOn').onclick = () => startPinSetupFlow();
+    if ($('#sPinChange')) $('#sPinChange').onclick = () => openLockScreen({ mode: 'verify', title: '현재 PIN 입력', onSuccess: () => startPinSetupFlow() });
+    if ($('#sLockOff')) $('#sLockOff').onclick = () => openLockScreen({ mode: 'verify', title: '잠금 해제(끄기) 확인', onSuccess: () => { S.settings.lock = { enabled: false, pinHash: '', biometric: false }; save(); renderSettings(); toast('앱 잠금을 껐어요'); } });
+    if ($('#sLockBio')) $('#sLockBio').onchange = async e => {
+      const want = e.target.checked;
+      if (!want) {
+        S.settings.lock.biometric = false; save();
+        return toast('생체인식을 껐어요 (PIN만 사용)');
+      }
+      const avail = await checkBiometricSupport();
+      if (!avail.ok) {
+        e.target.checked = false;
+        return toast(avail.reason || '이 기기/환경에서는 생체인식을 사용할 수 없어요', 4200);
+      }
+      const ok = await runBiometricAuth('말콕 생체인식 등록', '지문 또는 얼굴을 인증해 생체 잠금을 켜주세요', true);
+      if (ok && ok.authenticated) {
+        S.settings.lock.biometric = true; save();
+        toast('👆 지문/Face ID 잠금을 켰어요! (3회 실패 시 PIN 전환)');
+      } else {
+        e.target.checked = false;
+        toast((ok && ok.reason) || '생체인증이 취소됐어요');
       }
     };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
@@ -2982,10 +3018,203 @@
     window.addEventListener('mouseup', endTrack);
   })();
 
+  // ---------- 🔒 앱 잠금 (4자리 PIN + 지문/Face ID · 3회 실패 시 PIN 자동 전환) ----------
+  function hashPin(pin) {
+    let h = 2166136261;
+    const s = 'malkok_pin_v1:' + String(pin || '');
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0).toString(16);
+  }
+
+  async function checkBiometricSupport() {
+    const bio = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BiometricLock;
+    if (bio) {
+      try {
+        const r = await bio.isAvailable();
+        return r.available ? { ok: true, kind: 'native' } : { ok: false, reason: '휴대폰 설정에 지문 또는 얼굴인식이 등록되어 있지 않아요' };
+      } catch (e) { return { ok: false, reason: '생체인증 확인 실패' }; }
+    }
+    if (window.isSecureContext && window.PublicKeyCredential && PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable) {
+      try {
+        const ok = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+        return ok ? { ok: true, kind: 'webauthn' } : { ok: false, reason: '이 기기에서 Face ID/지문을 지원하지 않아요' };
+      } catch (e) {}
+    }
+    return { ok: false, reason: '웹(HTTP)에서는 4자리 PIN 잠금을 이용해 주세요 (안드로이드 앱·HTTPS에서 지문/Face ID 지원)' };
+  }
+
+  async function runBiometricAuth(title, subtitle, enrollIfNeeded = false) {
+    const bio = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BiometricLock;
+    if (bio) {
+      try {
+        return await bio.authenticate({ title, subtitle, negativeText: 'PIN 번호로 입력', maxFails: 3 });
+      } catch (e) {
+        return { authenticated: false, fallbackToPin: true, reason: e.message || 'PIN 번호로 입력해 주세요' };
+      }
+    }
+    // HTTPS 환경(아이폰 Safari 등) WebAuthn Face ID
+    if (window.isSecureContext && window.PublicKeyCredential) {
+      try {
+        const chal = crypto.getRandomValues(new Uint8Array(32));
+        if (enrollIfNeeded || !(S.settings.lock && S.settings.lock.webAuthnId)) {
+          const cred = await navigator.credentials.create({
+            publicKey: {
+              challenge: chal,
+              rp: { name: '말콕' },
+              user: { id: new Uint8Array([1, 2, 3, 4]), name: 'malkok-user', displayName: '말콕 사용자' },
+              pubKeyCredParams: [{ alg: -7, type: 'public-key' }, { alg: -257, type: 'public-key' }],
+              authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required' },
+              timeout: 30000
+            }
+          });
+          if (cred && cred.rawId) {
+            S.settings.lock ||= {};
+            S.settings.lock.webAuthnId = btoa(String.fromCharCode(...new Uint8Array(cred.rawId)));
+            save();
+            return { authenticated: true };
+          }
+        } else {
+          const rawId = Uint8Array.from(atob(S.settings.lock.webAuthnId), c => c.charCodeAt(0));
+          const assertion = await navigator.credentials.get({
+            publicKey: { challenge: chal, allowCredentials: [{ id: rawId, type: 'public-key' }], userVerification: 'required', timeout: 30000 }
+          });
+          if (assertion) return { authenticated: true };
+        }
+      } catch (e) {
+        return { authenticated: false, fallbackToPin: true, reason: '생체인증 취소 · PIN 번호로 입력해 주세요' };
+      }
+    }
+    return { authenticated: false, fallbackToPin: true, reason: 'PIN 번호로 입력해 주세요' };
+  }
+
+  let lockActive = false;
+  function openLockScreen(opts = {}) {
+    const mode = opts.mode || 'unlock'; // 'unlock' | 'verify' | 'set1' | 'set2'
+    const screen = $('#lockScreen');
+    if (!screen) return;
+    lockActive = true;
+    let buf = '';
+    const canCancel = mode !== 'unlock';
+    const showBioBtn = (mode === 'unlock') && !!(S.settings.lock && S.settings.lock.biometric);
+
+    screen.innerHTML = `<div class="lock-card">
+      <img src="logo.png" alt="말콕" onerror="this.style.display='none'">
+      <h3>${esc(opts.title || '말콕 잠금 해제')}</h3>
+      <p id="lockMsg" class="lock-msg">${esc(opts.msg || '4자리 PIN 번호를 입력해 주세요')}</p>
+      <div class="pin-dots" id="pinDots"><i></i><i></i><i></i><i></i></div>
+      <div class="pin-pad" id="pinPad">
+        ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
+        <button type="button" class="fn" id="pinLeft">${showBioBtn ? '👆 생체' : (canCancel ? '취소' : '')}</button>
+        <button type="button" data-k="0">0</button>
+        <button type="button" class="fn" data-k="del">⌫</button>
+      </div>
+    </div>`;
+    screen.classList.remove('hidden');
+
+    const closeLock = () => { lockActive = false; screen.classList.add('hidden'); screen.innerHTML = ''; };
+    const syncDots = () => {
+      screen.querySelectorAll('#pinDots i').forEach((dot, i) => dot.classList.toggle('on', i < buf.length));
+    };
+    const showErr = msg => {
+      haptic([30, 50, 30]);
+      const m = $('#lockMsg'); if (m) { m.textContent = msg; m.classList.add('err'); }
+      const d = $('#pinDots'); if (d) { d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+      buf = ''; setTimeout(syncDots, 260);
+    };
+
+    const tryBio = async () => {
+      const m = $('#lockMsg'); if (m) { m.textContent = '👆 지문 또는 얼굴을 인증해 주세요...'; m.classList.remove('err'); }
+      const r = await runBiometricAuth('말콕 잠금 해제', '등록된 지문 또는 얼굴로 인증해 주세요 (3회 실패 시 PIN 전환)', false);
+      if (!lockActive) return;
+      if (r && r.authenticated) {
+        haptic(18);
+        closeLock();
+        if (opts.onSuccess) opts.onSuccess();
+      } else {
+        const msgEl = $('#lockMsg');
+        if (msgEl) { msgEl.textContent = (r && r.reason) || 'PIN 번호 4자리를 입력해 주세요'; msgEl.classList.toggle('err', !!(r && r.failCount >= 3)); }
+      }
+    };
+
+    $('#pinLeft').onclick = () => {
+      if (showBioBtn) tryBio();
+      else if (canCancel) closeLock();
+    };
+    $('#pinPad').onclick = e => {
+      const b = e.target.closest('[data-k]'); if (!b) return;
+      haptic(8);
+      const k = b.dataset.k;
+      if (k === 'del') { buf = buf.slice(0, -1); syncDots(); return; }
+      if (buf.length >= 4) return;
+      buf += k; syncDots();
+      if (buf.length === 4) {
+        const entered = buf;
+        setTimeout(() => {
+          if (mode === 'set1') {
+            closeLock();
+            openLockScreen({ mode: 'set2', firstPin: entered, title: 'PIN 한 번 더 확인', msg: '같은 4자리 PIN을 다시 입력해 주세요', onSuccess: opts.onSuccess });
+          } else if (mode === 'set2') {
+            if (entered === opts.firstPin) {
+              haptic(20);
+              closeLock();
+              if (opts.onSuccess) opts.onSuccess(entered);
+            } else {
+              showErr('PIN 번호가 일치하지 않아요. 다시 입력해 주세요');
+            }
+          } else {
+            if (S.settings.lock && hashPin(entered) === S.settings.lock.pinHash) {
+              haptic(18);
+              closeLock();
+              if (opts.onSuccess) opts.onSuccess();
+            } else {
+              showErr('PIN 번호가 틀렸어요. 다시 시도해 주세요');
+            }
+          }
+        }, 90);
+      }
+    };
+
+    if (showBioBtn) setTimeout(tryBio, 180);
+  }
+
+  function startPinSetupFlow() {
+    openLockScreen({
+      mode: 'set1',
+      title: '새 PIN 4자리 설정',
+      msg: '생체인증 실패 시 사용할 4자리 PIN을 먼저 설정해요',
+      onSuccess: async pin => {
+        S.settings.lock = { enabled: true, pinHash: hashPin(pin), biometric: !!(S.settings.lock && S.settings.lock.biometric) };
+        save();
+        const avail = await checkBiometricSupport();
+        if (avail.ok && !S.settings.lock.biometric && confirm('지문 / Face ID 생체인식도 함께 켤까요?\n(앱 실행 시 지문을 먼저 확인하고, 3회 실패 시 PIN으로 전환됩니다)')) {
+          const ok = await runBiometricAuth('말콕 생체인식 등록', '지문 또는 얼굴을 인증해 주세요', true);
+          if (ok && ok.authenticated) { S.settings.lock.biometric = true; save(); }
+        }
+        renderSettings();
+        toast(S.settings.lock.biometric ? '🔒 PIN + 지문/Face ID 잠금이 설정됐어요!' : '🔒 4자리 PIN 잠금이 설정됐어요!');
+      }
+    });
+  }
+
+  // 백그라운드 10초 이상 경과 후 복귀 시 자동 재잠금
+  let bgLeftAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      bgLeftAt = Date.now();
+    } else if (document.visibilityState === 'visible') {
+      if (!lockActive && S.settings.lock && S.settings.lock.enabled && S.settings.lock.pinHash && bgLeftAt && (Date.now() - bgLeftAt > 10000)) {
+        openLockScreen({ mode: 'unlock' });
+      }
+    }
+  });
+
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   $('#prevM').onclick = () => shiftMonth(-1);
   $('#nextM').onclick = () => shiftMonth(1);
   render();
-  // 처음 실행 시 음성 테스트 대신 가운데 말콕 로그인/비회원 시작 화면부터 표시
-  if (!AUTH.token && !S.settings.guestStarted) setTimeout(() => openAuthModal(true), 120);
+  if (S.settings.lock && S.settings.lock.enabled && S.settings.lock.pinHash) {
+    openLockScreen({ mode: 'unlock' });
+  } else if (!AUTH.token && !S.settings.guestStarted) {
+    setTimeout(() => openAuthModal(true), 120);
+  }
 })();
