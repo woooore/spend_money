@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1205.1';
+  const APP_VERSION = 'v1206.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -2144,6 +2144,15 @@
     if (AUTH.user && !isWelcome) {
       openModal(`<h3 style="margin-top:0">👤 내 계정</h3>
         <p class="muted"><b>${esc(AUTH.user.username)}</b>${AUTH.user.realName ? ` (${esc(AUTH.user.realName)})` : ''}님으로 로그인 중이에요.</p>
+        <div class="box" style="background:var(--surface2);box-shadow:none;padding:10px 12px;margin-bottom:10px">
+          <div style="font-size:12.5px;color:var(--sub)">📧 등록된 이메일 (비밀번호 찾기용)</div>
+          <div style="font-size:14px;font-weight:700;margin-top:3px">${AUTH.user.email ? esc(AUTH.user.email) : '<span style="color:var(--exp)">미등록 · 안전을 위해 등록해 주세요</span>'}</div>
+          <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px;color:var(--accent);font-weight:600">${AUTH.user.email ? '이메일 변경하기' : '+ 이메일 지금 등록하기'}</summary>
+            <label style="margin-top:8px">새 이메일 주소</label><input id="aNewEmail" type="email" inputmode="email" value="${esc(AUTH.user.email || '')}" placeholder="example@gmail.com">
+            <label>현재 계정 비밀번호 확인</label><input id="aEmailPw" type="password" placeholder="현재 비밀번호">
+            <div class="btns" style="margin-top:8px"><button type="button" class="btn" id="aSaveEmail">이메일 저장</button></div>
+          </details>
+        </div>
         ${DEFAULT_SERVER_URL ? '' : `<label>서버 주소</label><input id="aSrv" value="${esc(srv)}" placeholder="https://how-spend-money-api.xxx.workers.dev">`}
         <div class="btns">
           <button class="btn gray" id="aSync">지금 동기화</button>
@@ -2151,6 +2160,18 @@
         </div>
         <div class="btns"><button class="btn gray" id="aClose">닫기</button></div>`, true);
       $('#aClose').onclick = closeModal;
+      if ($('#aSaveEmail')) {
+        $('#aSaveEmail').onclick = async () => {
+          const email = $('#aNewEmail').value.trim(), password = $('#aEmailPw').value;
+          if (!email || !password) return toast('이메일과 현재 비밀번호를 입력해 주세요');
+          try {
+            const d = await apiFetch('/api/auth/update-email', { method: 'POST', body: JSON.stringify({ email, password }) });
+            AUTH.user.email = d.email; saveAuth();
+            toast('이메일을 저장했어요 📧');
+            openAuthModal(false);
+          } catch (e) { toast(e.message); }
+        };
+      }
       $('#aSync').onclick = async () => {
         if ($('#aSrv')) { AUTH.serverUrl = $('#aSrv').value.trim(); saveAuth(); }
         try { await syncFromServer(); toast('동기화 완료 ✨'); closeModal(); }
@@ -2164,6 +2185,7 @@
     }
 
     let mode = 'login';
+    let findSub = 'reset'; // 'reset' | 'id'
     openModal(`<div class="brand-hero">
         <img src="logo.png" alt="말콕 로고" onerror="this.style.display='none'">
         <h2>말콕</h2>
@@ -2174,16 +2196,31 @@
         <button type="button" data-m="reg">회원가입</button>
         <button type="button" data-m="find">아이디/비번 찾기</button>
       </div>
+      <div id="aFindSub" class="seg mini" style="display:none;margin-bottom:10px">
+        <button type="button" data-fm="reset" class="on i">📧 이메일로 비번 재설정</button>
+        <button type="button" data-fm="id">아이디 찾기</button>
+      </div>
       <div id="aRegExtra" style="display:none">
         <label style="margin-top:6px">이름</label><input id="aRealName" autocomplete="name" placeholder="예: 홍길동">
-        <label>전화번호</label><input id="aPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-1234-5678">
-        <label>생년월일 (8자리)</label><input id="aBirth" type="text" inputmode="numeric" maxlength="8" placeholder="예: 19950315">
+        <label id="aPhoneLbl">전화번호</label><input id="aPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="010-1234-5678">
+        <label id="aBirthLbl">생년월일 (8자리)</label><input id="aBirth" type="text" inputmode="numeric" maxlength="8" placeholder="예: 19950315">
+      </div>
+      <div id="aEmailBox" style="display:none">
+        <label style="margin-top:6px">이메일 (비밀번호 찾기 인증용)</label>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input id="aEmail" type="email" inputmode="email" autocomplete="email" placeholder="example@gmail.com" style="flex:1">
+          <button type="button" class="btn gray" id="aSendCode" style="display:none;white-space:nowrap;padding:10px 12px;font-size:12.5px">인증번호 발송</button>
+        </div>
       </div>
       <div id="aCredBox">
-        <label style="margin-top:6px">아이디</label><input id="aId" autocomplete="username" placeholder="2자 이상">
+        <label style="margin-top:6px" id="aIdLbl">아이디</label><input id="aId" autocomplete="username" placeholder="2자 이상">
+        <div id="aCodeBox" style="display:none">
+          <label style="margin-top:6px">이메일 6자리 인증번호</label>
+          <input id="aResetCode" type="text" inputmode="numeric" maxlength="6" placeholder="메일로 받은 숫자 6자리">
+        </div>
         <label id="aPwLbl">비밀번호</label><input id="aPw" type="password" autocomplete="current-password" placeholder="4자 이상">
       </div>
-      <div id="aFindHint" class="note" style="display:none">이름·전화번호·생년월일을 입력하면 아이디를 찾거나, 아이디와 새 비밀번호까지 함께 입력해 비밀번호를 재설정할 수 있어요.</div>
+      <div id="aFindHint" class="note" style="display:none">🔒 보안을 위해 비밀번호 재설정은 가입한 이메일로 받은 6자리 인증번호가 필요해요. 변경 시 다른 기기는 자동 로그아웃됩니다.</div>
       ${DEFAULT_SERVER_URL ? '' : `<details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">⚙️ 서버 주소 설정 (AWS 서버 연결 시)</summary><input id="aSrv" value="${esc(srv)}" placeholder="https://내도메인/malkok-api 또는 http://IP:3400" style="margin-top:6px"></details>`}
       <div class="btns" style="margin-top:14px">
         ${isWelcome ? '' : '<button type="button" class="btn gray" id="aCancel">닫기</button>'}
@@ -2194,17 +2231,46 @@
     const syncAuthUI = () => {
       document.querySelectorAll('#aSeg button').forEach(x => {
         const on = x.dataset.m === mode;
-        x.classList.toggle('on', on);
-        x.classList.toggle('i', on);
+        x.classList.toggle('on', on); x.classList.toggle('i', on);
       });
-      $('#aRegExtra').style.display = (mode === 'reg' || mode === 'find') ? 'block' : 'none';
-      $('#aFindHint').style.display = mode === 'find' ? 'block' : 'none';
-      $('#aPwLbl').textContent = mode === 'find' ? '새 비밀번호 (비번 재설정 시에만 입력)' : '비밀번호';
-      $('#aId').placeholder = mode === 'find' ? '비번 재설정 시 아이디 입력 (아이디 찾기는 비움)' : '2자 이상';
-      $('#aGo').textContent = mode === 'login' ? '로그인' : (mode === 'reg' ? '회원가입' : '아이디 찾기 / 비번 재설정');
+      document.querySelectorAll('#aFindSub button').forEach(x => {
+        const on = x.dataset.fm === findSub;
+        x.classList.toggle('on', on); x.classList.toggle('i', on);
+      });
+      const isFind = mode === 'find';
+      const isFindReset = isFind && findSub === 'reset';
+      const isFindId = isFind && findSub === 'id';
+
+      $('#aFindSub').style.display = isFind ? 'flex' : 'none';
+      $('#aRegExtra').style.display = (mode === 'reg' || isFindId) ? 'block' : 'none';
+      $('#aPhoneLbl').style.display = mode === 'reg' ? 'block' : 'none';
+      $('#aPhone').style.display = mode === 'reg' ? 'block' : 'none';
+      $('#aBirthLbl').style.display = mode === 'reg' ? 'block' : 'none';
+      $('#aBirth').style.display = mode === 'reg' ? 'block' : 'none';
+      $('#aEmailBox').style.display = (mode === 'reg' || isFind) ? 'block' : 'none';
+      $('#aSendCode').style.display = isFindReset ? 'inline-block' : 'none';
+      $('#aCredBox').style.display = isFindId ? 'none' : 'block';
+      $('#aCodeBox').style.display = isFindReset ? 'block' : 'none';
+      $('#aFindHint').style.display = isFindReset ? 'block' : 'none';
+      $('#aPwLbl').textContent = isFindReset ? '새 비밀번호' : '비밀번호';
+      $('#aId').placeholder = '2자 이상';
+      $('#aGo').textContent = mode === 'login' ? '로그인' : (mode === 'reg' ? '회원가입' : (isFindReset ? '🔒 비밀번호 변경' : '아이디 찾기'));
     };
     $('#aSeg').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; mode = b.dataset.m; syncAuthUI(); };
+    $('#aFindSub').onclick = e => { const b = e.target.closest('[data-fm]'); if (!b) return; findSub = b.dataset.fm; syncAuthUI(); };
     if ($('#aCancel')) $('#aCancel').onclick = closeModal;
+    $('#aSendCode').onclick = async () => {
+      const username = $('#aId').value.trim(), email = $('#aEmail').value.trim();
+      if (!username || !email) return toast('아이디와 가입한 이메일을 먼저 입력해 주세요');
+      const btn = $('#aSendCode');
+      btn.disabled = true; btn.textContent = '발송 중...';
+      try {
+        await apiFetch('/api/auth/send-reset-code', { method: 'POST', body: JSON.stringify({ username, email }) });
+        toast('📧 6자리 인증번호를 이메일로 보냈어요! (5분 유효)', 4500);
+        $('#aResetCode').focus();
+      } catch (e) { toast(e.message, 4000); }
+      finally { btn.disabled = false; btn.textContent = '인증번호 발송'; }
+    };
     $('#aGuest').onclick = () => {
       haptic(12);
       S.settings.guestStarted = true;
@@ -2218,25 +2284,30 @@
         return toast('아직 서버 주소가 연결되지 않았어요. 아래 [로그인 없이 바로 시작하기]를 누르거나 서버를 연결해 주세요!');
       }
       const username = $('#aId').value.trim(), password = $('#aPw').value;
-      const realName = $('#aRealName').value.trim(), phone = $('#aPhone').value.trim(), birthdate = $('#aBirth').value.trim();
+      const realName = $('#aRealName').value.trim(), phone = $('#aPhone').value.trim(), birthdate = $('#aBirth').value.trim(), email = $('#aEmail').value.trim();
       try {
         if (mode === 'find') {
-          if (username && password) {
-            await apiFetch('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ username, realName, phone, birthdate, newPassword: password }) });
-            toast('비밀번호를 변경했어요! 새 비밀번호로 로그인해 주세요 ✨', 4000);
+          if (findSub === 'reset') {
+            const code = $('#aResetCode').value.trim();
+            if (!username || !email || code.length !== 6 || password.length < 4) {
+              return toast('아이디, 이메일, 6자리 인증번호, 새 비밀번호를 모두 입력해 주세요');
+            }
+            await apiFetch('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ username, email, code, newPassword: password }) });
+            toast('🔒 비밀번호를 변경했어요! 새 비밀번호로 로그인해 주세요 ✨', 4500);
             mode = 'login'; syncAuthUI();
+            $('#aPw').value = '';
           } else {
-            const d = await apiFetch('/api/auth/find-id', { method: 'POST', body: JSON.stringify({ realName, phone, birthdate }) });
-            $('#aId').value = d.username;
-            toast(`찾으신 아이디는 "${d.username}" 입니다 ✨`, 5000);
+            if (!realName || !email) return toast('이름과 가입한 이메일을 입력해 주세요');
+            const d = await apiFetch('/api/auth/find-id', { method: 'POST', body: JSON.stringify({ realName, email }) });
+            toast(`찾으신 아이디는 "${d.username}" 입니다 ✨`, 5500);
             mode = 'login'; syncAuthUI();
           }
           return;
         }
         if (!username || !password) return toast('아이디와 비밀번호를 입력해 주세요');
         if (mode === 'reg') {
-          if (!realName || !phone || !birthdate) return toast('이름, 전화번호, 생년월일을 모두 입력해 주세요');
-          await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, password, realName, phone, birthdate }) });
+          if (!realName || !phone || !birthdate || !email) return toast('이름, 전화번호, 생년월일, 이메일을 모두 입력해 주세요');
+          await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, password, realName, phone, birthdate, email }) });
           haptic(20);
           mode = 'login'; syncAuthUI();
           $('#aId').value = username;
@@ -2252,7 +2323,7 @@
         closeModal(); render();
         toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
         if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 320);
-      } catch (e) { toast(e.message); }
+      } catch (e) { toast(e.message, 3800); }
     };
     setTimeout(() => $('#aId')?.focus(), 60);
   }
@@ -3087,31 +3158,41 @@
     return { authenticated: false, fallbackToPin: true, reason: 'PIN 번호로 입력해 주세요' };
   }
 
+  const PIN_GUARD_KEY = 'malkok_pin_guard_v1';
+  const loadPinGuard = () => { try { return JSON.parse(localStorage.getItem(PIN_GUARD_KEY)) || { fails: 0, lockedUntil: 0 }; } catch (e) { return { fails: 0, lockedUntil: 0 }; } };
+  const savePinGuard = g => { try { localStorage.setItem(PIN_GUARD_KEY, JSON.stringify(g)); } catch (e) {} };
+  const clearPinGuard = () => savePinGuard({ fails: 0, lockedUntil: 0 });
+
   let lockActive = false;
+  let pinLockTimer = null;
   function openLockScreen(opts = {}) {
     const mode = opts.mode || 'unlock'; // 'unlock' | 'verify' | 'set1' | 'set2'
     const screen = $('#lockScreen');
     if (!screen) return;
     lockActive = true;
+    clearInterval(pinLockTimer);
     let buf = '';
     const canCancel = mode !== 'unlock';
     const showBioBtn = (mode === 'unlock') && !!(S.settings.lock && S.settings.lock.biometric);
 
-    screen.innerHTML = `<div class="lock-card">
-      <img src="logo.png" alt="말콕" onerror="this.style.display='none'">
-      <h3>${esc(opts.title || '말콕 잠금 해제')}</h3>
-      <p id="lockMsg" class="lock-msg">${esc(opts.msg || '4자리 PIN 번호를 입력해 주세요')}</p>
-      <div class="pin-dots" id="pinDots"><i></i><i></i><i></i><i></i></div>
-      <div class="pin-pad" id="pinPad">
-        ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
-        <button type="button" class="fn" id="pinLeft">${showBioBtn ? '👆 생체' : (canCancel ? '취소' : '')}</button>
-        <button type="button" data-k="0">0</button>
-        <button type="button" class="fn" data-k="del">⌫</button>
-      </div>
-    </div>`;
-    screen.classList.remove('hidden');
+    const renderPinView = () => {
+      screen.innerHTML = `<div class="lock-card">
+        <img src="logo.png" alt="말콕" onerror="this.style.display='none'">
+        <h3>${esc(opts.title || '말콕 잠금 해제')}</h3>
+        <p id="lockMsg" class="lock-msg">${esc(opts.msg || '4자리 PIN 번호를 입력해 주세요')}</p>
+        <div class="pin-dots" id="pinDots"><i></i><i></i><i></i><i></i></div>
+        <div class="pin-pad" id="pinPad">
+          ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button type="button" data-k="${n}">${n}</button>`).join('')}
+          <button type="button" class="fn" id="pinLeft">${showBioBtn ? '👆 생체' : (canCancel ? '취소' : '')}</button>
+          <button type="button" data-k="0">0</button>
+          <button type="button" class="fn" data-k="del">⌫</button>
+        </div>
+        ${mode === 'unlock' ? '<button type="button" class="lock-forgot" id="pinForgot">🔑 PIN을 잊으셨나요?</button>' : ''}
+      </div>`;
+      bindPinView();
+    };
 
-    const closeLock = () => { lockActive = false; screen.classList.add('hidden'); screen.innerHTML = ''; };
+    const closeLock = () => { clearInterval(pinLockTimer); lockActive = false; screen.classList.add('hidden'); screen.innerHTML = ''; };
     const syncDots = () => {
       screen.querySelectorAll('#pinDots i').forEach((dot, i) => dot.classList.toggle('on', i < buf.length));
     };
@@ -3122,12 +3203,33 @@
       buf = ''; setTimeout(syncDots, 260);
     };
 
+    const isPinLockedOut = () => {
+      const g = loadPinGuard();
+      return g.lockedUntil > Date.now() ? Math.ceil((g.lockedUntil - Date.now()) / 1000) : 0;
+    };
+    const startLockoutCountdown = () => {
+      clearInterval(pinLockTimer);
+      const tick = () => {
+        const rem = isPinLockedOut();
+        const m = $('#lockMsg');
+        if (rem > 0) {
+          if (m) { m.textContent = `PIN 5회 오류로 ${rem}초 동안 잠겼어요`; m.classList.add('err'); }
+        } else {
+          clearInterval(pinLockTimer);
+          if (m) { m.textContent = '4자리 PIN 번호를 다시 입력해 주세요'; m.classList.remove('err'); }
+        }
+      };
+      tick();
+      pinLockTimer = setInterval(tick, 1000);
+    };
+
     const tryBio = async () => {
       const m = $('#lockMsg'); if (m) { m.textContent = '👆 지문 또는 얼굴을 인증해 주세요...'; m.classList.remove('err'); }
       const r = await runBiometricAuth('말콕 잠금 해제', '등록된 지문 또는 얼굴로 인증해 주세요 (3회 실패 시 PIN 전환)', false);
       if (!lockActive) return;
       if (r && r.authenticated) {
         haptic(18);
+        clearPinGuard();
         closeLock();
         if (opts.onSuccess) opts.onSuccess();
       } else {
@@ -3136,44 +3238,124 @@
       }
     };
 
-    $('#pinLeft').onclick = () => {
-      if (showBioBtn) tryBio();
-      else if (canCancel) closeLock();
-    };
-    $('#pinPad').onclick = e => {
-      const b = e.target.closest('[data-k]'); if (!b) return;
-      haptic(8);
-      const k = b.dataset.k;
-      if (k === 'del') { buf = buf.slice(0, -1); syncDots(); return; }
-      if (buf.length >= 4) return;
-      buf += k; syncDots();
-      if (buf.length === 4) {
-        const entered = buf;
-        setTimeout(() => {
-          if (mode === 'set1') {
+    const openForgotRecovery = async () => {
+      clearInterval(pinLockTimer);
+      // 1) 로그인된 계정이 있으면 계정 비밀번호로 본인 확인 → 새 PIN 재설정
+      if (AUTH.token && AUTH.user) {
+        screen.innerHTML = `<div class="lock-card">
+          <img src="logo.png" alt="말콕" onerror="this.style.display='none'">
+          <h3>🔑 PIN 재설정 (본인 확인)</h3>
+          <p id="recMsg" class="lock-msg"><b>${esc(AUTH.user.username)}</b> 계정의 비밀번호를 입력하면 새 PIN을 설정할 수 있어요.</p>
+          <div class="lock-recovery">
+            <input id="recPw" type="password" placeholder="계정 비밀번호 입력">
+            <div class="btns">
+              <button type="button" class="btn gray" id="recBack">뒤로</button>
+              <button type="button" class="btn" id="recGo">확인</button>
+            </div>
+          </div>
+          <button type="button" class="lock-forgot" id="recLogout">비밀번호도 잊으셨나요? 로그아웃 후 이메일로 찾기</button>
+        </div>`;
+        $('#recBack').onclick = renderPinView;
+        $('#recLogout').onclick = async () => {
+          if (!confirm('로그아웃하고 로그인 화면에서 이메일 인증으로 비밀번호를 찾으시겠어요?')) return;
+          try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+          const srv = getServerUrl();
+          AUTH = { serverUrl: srv }; saveAuth();
+          delete S.settings.lock; save(); clearPinGuard();
+          closeLock(); render(); openAuthModal(true);
+        };
+        $('#recGo').onclick = async () => {
+          const pw = $('#recPw').value;
+          if (!pw) return toast('계정 비밀번호를 입력해 주세요');
+          try {
+            await apiFetch('/api/auth/verify-password', { method: 'POST', body: JSON.stringify({ password: pw }) });
+            clearPinGuard();
             closeLock();
-            openLockScreen({ mode: 'set2', firstPin: entered, title: 'PIN 한 번 더 확인', msg: '같은 4자리 PIN을 다시 입력해 주세요', onSuccess: opts.onSuccess });
-          } else if (mode === 'set2') {
-            if (entered === opts.firstPin) {
-              haptic(20);
-              closeLock();
-              if (opts.onSuccess) opts.onSuccess(entered);
-            } else {
-              showErr('PIN 번호가 일치하지 않아요. 다시 입력해 주세요');
-            }
-          } else {
-            if (S.settings.lock && hashPin(entered) === S.settings.lock.pinHash) {
-              haptic(18);
-              closeLock();
-              if (opts.onSuccess) opts.onSuccess();
-            } else {
-              showErr('PIN 번호가 틀렸어요. 다시 시도해 주세요');
-            }
+            toast('본인 확인 완료! 새 4자리 PIN을 설정해 주세요 ✨');
+            startPinSetupFlow();
+          } catch (e) {
+            haptic([30, 50, 30]);
+            const rm = $('#recMsg'); if (rm) { rm.textContent = e.message; rm.classList.add('err'); }
           }
-        }, 90);
+        };
+        setTimeout(() => $('#recPw')?.focus(), 60);
+        return;
       }
+      // 2) 비로그인(게스트) 모드: 생체인증이 켜져 있으면 생체인증으로 재설정 허용
+      if (S.settings.lock && S.settings.lock.biometric) {
+        const r = await runBiometricAuth('PIN 재설정 본인 확인', '등록된 지문/얼굴로 인증하면 새 PIN을 설정할 수 있어요', false);
+        if (r && r.authenticated) {
+          clearPinGuard();
+          closeLock();
+          toast('생체인증 확인 완료! 새 PIN을 설정해 주세요 ✨');
+          startPinSetupFlow();
+          return;
+        }
+      }
+      toast('비로그인 상태에서는 계정 비밀번호 확인이 불가해요. 생체인증으로 해제하거나 로그인 후 이용해 주세요.', 4000);
     };
 
+    const bindPinView = () => {
+      if (mode === 'unlock' && isPinLockedOut() > 0) startLockoutCountdown();
+      $('#pinLeft').onclick = () => {
+        if (showBioBtn) tryBio();
+        else if (canCancel) closeLock();
+      };
+      if ($('#pinForgot')) $('#pinForgot').onclick = openForgotRecovery;
+      $('#pinPad').onclick = e => {
+        const b = e.target.closest('[data-k]'); if (!b) return;
+        if (mode === 'unlock' && isPinLockedOut() > 0) { haptic([20, 40]); return; }
+        haptic(8);
+        const k = b.dataset.k;
+        if (k === 'del') { buf = buf.slice(0, -1); syncDots(); return; }
+        if (buf.length >= 4) return;
+        buf += k; syncDots();
+        if (buf.length === 4) {
+          const entered = buf;
+          setTimeout(() => {
+            if (mode === 'set1') {
+              closeLock();
+              openLockScreen({ mode: 'set2', firstPin: entered, title: 'PIN 한 번 더 확인', msg: '같은 4자리 PIN을 다시 입력해 주세요', onSuccess: opts.onSuccess });
+            } else if (mode === 'set2') {
+              if (entered === opts.firstPin) {
+                haptic(20);
+                closeLock();
+                if (opts.onSuccess) opts.onSuccess(entered);
+              } else {
+                showErr('PIN 번호가 일치하지 않아요. 다시 입력해 주세요');
+              }
+            } else {
+              if (S.settings.lock && hashPin(entered) === S.settings.lock.pinHash) {
+                haptic(18);
+                clearPinGuard();
+                closeLock();
+                if (opts.onSuccess) opts.onSuccess();
+              } else {
+                if (mode === 'unlock') {
+                  const g = loadPinGuard();
+                  g.fails = (g.fails || 0) + 1;
+                  if (g.fails >= 5) {
+                    g.fails = 0;
+                    g.lockedUntil = Date.now() + 60000;
+                    savePinGuard(g);
+                    showErr('PIN 5회 오류로 60초 동안 잠겼어요');
+                    startLockoutCountdown();
+                    return;
+                  }
+                  savePinGuard(g);
+                  showErr(`PIN 번호가 틀렸어요 (${g.fails}/5회)`);
+                } else {
+                  showErr('PIN 번호가 틀렸어요. 다시 시도해 주세요');
+                }
+              }
+            }
+          }, 90);
+        }
+      };
+    };
+
+    screen.classList.remove('hidden');
+    renderPinView();
     if (showBioBtn) setTimeout(tryBio, 180);
   }
 

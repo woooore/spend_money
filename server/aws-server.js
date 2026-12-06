@@ -1,6 +1,7 @@
 // 말콕(Malkok) AWS/Ubuntu 서버용 백엔드 API (외부 패키지 0개 · Node.js 12+ 호환)
 // 실행: PORT=3400 DATA_DIR=./data node aws-server.js
 const http = require('http');
+const tls = require('tls');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -12,7 +13,117 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, 'data
 const WWW_DIR = path.resolve(process.env.WWW_DIR || path.join(__dirname, '..', 'www'));
 const DB_FILE = path.join(DATA_DIR, 'malkok-db.json');
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com';
+const SMTP_PORT = +(process.env.SMTP_PORT || 465);
+const SMTP_USER = process.env.SMTP_USER || '';
+const SMTP_PASS = process.env.SMTP_PASS || '';
+const SMTP_FROM = process.env.SMTP_FROM || SMTP_USER;
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+// 브루트포스 방지 및 이메일 인증코드 저장소 (메모리)
+const LOGIN_FAILS = new Map(); // key -> { count, lockedUntil }
+const RESET_CODES = new Map(); // userId -> { code, email, expiresAt, sentAt, attempts }
+
+function checkRateLimit(key) {
+  const rec = LOGIN_FAILS.get(key);
+  if (rec && rec.lockedUntil > Date.now()) {
+    const sec = Math.ceil((rec.lockedUntil - Date.now()) / 1000);
+    return `시도 횟수가 너무 많아요. ${sec}초 후에 다시 시도해 주세요`;
+  }
+  return null;
+}
+function recordAuthFail(key, maxFails = 5, lockMs = 180000) {
+  const now = Date.now();
+  const prev = LOGIN_FAILS.get(key);
+  const count = (prev && prev.lockedUntil <= now) ? (prev.count + 1) : ((prev ? prev.count : 0) + 1);
+  if (count >= maxFails) {
+    LOGIN_FAILS.set(key, { count: 0, lockedUntil: now + lockMs });
+    return `5회 연속 실패하여 ${Math.round(lockMs / 60000)}분간 잠겼어요`;
+  }
+  LOGIN_FAILS.set(key, { count, lockedUntil: 0 });
+  return null;
+}
+function clearAuthFail(key) { LOGIN_FAILS.delete(key); }
+
+function maskUsername(u) {
+  const s = String(u || '');
+  if (s.length <= 2) return s[0] + '*';
+  if (s.length <= 4) return s.slice(0, 1) + '*'.repeat(s.length - 2) + s.slice(-1);
+  return s.slice(0, 2) + '*'.repeat(Math.min(4, s.length - 3)) + s.slice(-1);
+}
+
+function isValidEmail(em) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(em || '').trim());
+}
+
+// 외부 패키지 없이 Node 내장 tls로 SMTP(Gmail/Naver 465 SSL) 이메일 발송
+function sendEmail(to, subject, text) {
+  return new Promise((resolve, reject) => {
+    if (!SMTP_USER || !SMTP_PASS) {
+      return reject(new Error('서버에 이메일 발송(SMTP) 설정이 되어 있지 않아요. 관리자에게 문의해 주세요.'));
+    }
+    const sock = tls.connect({ host: SMTP_HOST, port: SMTP_PORT, servername: SMTP_HOST });
+    let buf = '';
+    let step = 0;
+    let settled = false;
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      try { sock.end(); sock.destroy(); } catch (e) {}
+      if (err) reject(err); else resolve(true);
+    };
+    sock.setTimeout(12000, () => finish(new Error('이메일 서버 연결 시간이 초과됐어요')));
+    sock.on('error', err => finish(new Error('이메일 서버 연결 오류: ' + err.message)));
+
+    const b64 = s => Buffer.from(String(s), 'utf8').toString('base64');
+    const encodedSub = `=?UTF-8?B?${b64(subject)}?=`;
+    const bodyB64 = b64(text).replace(/.{1,76}/g, '$&\r\n');
+    const mimeMsg = [
+      `From: =?UTF-8?B?${b64('말콕 가계부')}?= <${SMTP_FROM}>`,
+      `To: <${to}>`,
+      `Subject: ${encodedSub}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      bodyB64,
+      '.'
+    ].join('\r\n');
+
+    const cmds = [
+      `EHLO malkok.local`,
+      `AUTH LOGIN`,
+      b64(SMTP_USER),
+      b64(SMTP_PASS),
+      `MAIL FROM:<${SMTP_FROM}>`,
+      `RCPT TO:<${to}>`,
+      `DATA`,
+      mimeMsg,
+      `QUIT`
+    ];
+
+    sock.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\r\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line || line.length < 3) continue;
+        // 멀티라인 응답(예: 250-...)은 마지막 줄(250 ...)까지 대기
+        if (line[3] === '-') continue;
+        const code = parseInt(line.slice(0, 3), 10);
+        if (code >= 400) {
+          return finish(new Error('이메일 발송 실패 (SMTP ' + code + ')'));
+        }
+        if (step < cmds.length) {
+          sock.write(cmds[step] + '\r\n');
+          step++;
+        } else {
+          return finish(null);
+        }
+      }
+    });
+  });
+}
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -143,13 +254,17 @@ const server = http.createServer(async (req, res) => {
 
     // 1. 회원가입
     if (p === '/api/auth/register' && req.method === 'POST') {
-      const { username, password, realName, phone, birthdate } = await readBody(req);
+      const { username, password, realName, phone, birthdate, email } = await readBody(req);
       const name = String(username || '').trim();
       const rName = String(realName || '').trim();
       const ph = String(phone || '').replace(/\D/g, '');
       const bd = String(birthdate || '').replace(/\D/g, '');
+      const em = String(email || '').trim().toLowerCase();
       if (name.length < 2 || String(password || '').length < 4) {
         return sendJson(res, { error: '아이디는 2자 이상, 비밀번호는 4자 이상이어야 해요' }, 400);
+      }
+      if (!isValidEmail(em)) {
+        return sendJson(res, { error: '비밀번호 찾기에 사용할 올바른 이메일 주소를 입력해 주세요' }, 400);
       }
       if (findUserByUsername(name)) {
         return sendJson(res, { error: '이미 사용 중인 아이디예요' }, 409);
@@ -159,56 +274,153 @@ const server = http.createServer(async (req, res) => {
       const pwHash = hashPassword(password, salt);
       const token = crypto.randomBytes(32).toString('hex');
       const now = Date.now();
-      DB.users[id] = { id, username: name, pwHash, salt, realName: rName, phone: ph, birthdate: bd, createdAt: now };
+      DB.users[id] = { id, username: name, pwHash, salt, realName: rName, phone: ph, birthdate: bd, email: em, createdAt: now };
       DB.sessions[token] = { userId: id, expiresAt: now + 30 * 86400000 };
       persistDb();
-      return sendJson(res, { token, user: { id, username: name, realName: rName } });
+      return sendJson(res, { token, user: { id, username: name, realName: rName, email: em } });
     }
 
-    // 1-2. 아이디 찾기
+    // 1-2. 아이디 찾기 (이메일 우선 · 아이디 일부 마스킹 반환)
     if (p === '/api/auth/find-id' && req.method === 'POST') {
-      const { realName, phone, birthdate } = await readBody(req);
+      const { realName, email, phone, birthdate } = await readBody(req);
       const rName = String(realName || '').trim();
+      const em = String(email || '').trim().toLowerCase();
       const ph = String(phone || '').replace(/\D/g, '');
       const bd = String(birthdate || '').replace(/\D/g, '');
-      if (!rName || ph.length < 9 || bd.length < 6) {
-        return sendJson(res, { error: '이름, 전화번호, 생년월일을 모두 입력해 주세요' }, 400);
+      if (!rName || (!em && (ph.length < 9 || bd.length < 6))) {
+        return sendJson(res, { error: '이름과 가입한 이메일을 입력해 주세요' }, 400);
       }
-      const u = Object.values(DB.users).find(x => x.realName === rName && x.phone === ph && x.birthdate === bd);
+      const u = em
+        ? Object.values(DB.users).find(x => x.realName === rName && String(x.email || '').toLowerCase() === em)
+        : Object.values(DB.users).find(x => x.realName === rName && x.phone === ph && x.birthdate === bd);
       if (!u) return sendJson(res, { error: '일치하는 회원 정보를 찾을 수 없어요' }, 404);
-      return sendJson(res, { username: u.username });
+      return sendJson(res, { username: maskUsername(u.username) });
     }
 
-    // 1-3. 비밀번호 재설정
-    if (p === '/api/auth/reset-password' && req.method === 'POST') {
-      const { username, realName, phone, birthdate, newPassword } = await readBody(req);
+    // 1-3. 비밀번호 재설정용 이메일 6자리 인증코드 발송
+    if (p === '/api/auth/send-reset-code' && req.method === 'POST') {
+      const { username, email } = await readBody(req);
       const name = String(username || '').trim();
-      const rName = String(realName || '').trim();
-      const ph = String(phone || '').replace(/\D/g, '');
-      const bd = String(birthdate || '').replace(/\D/g, '');
-      if (!name || !rName || ph.length < 9 || bd.length < 6 || String(newPassword || '').length < 4) {
-        return sendJson(res, { error: '모든 정보와 새 비밀번호(4자 이상)를 입력해 주세요' }, 400);
+      const em = String(email || '').trim().toLowerCase();
+      if (!name || !isValidEmail(em)) {
+        return sendJson(res, { error: '아이디와 가입한 이메일을 입력해 주세요' }, 400);
       }
-      const u = Object.values(DB.users).find(x => x.username === name && x.realName === rName && x.phone === ph && x.birthdate === bd);
-      if (!u) return sendJson(res, { error: '일치하는 회원 정보를 찾을 수 없어요' }, 404);
+      const rlErr = checkRateLimit('reset:' + name.toLowerCase());
+      if (rlErr) return sendJson(res, { error: rlErr }, 429);
+
+      const u = findUserByUsername(name);
+      if (!u || !u.email || String(u.email).toLowerCase() !== em) {
+        recordAuthFail('reset:' + name.toLowerCase());
+        return sendJson(res, { error: '아이디와 등록된 이메일이 일치하지 않아요' }, 404);
+      }
+      const prev = RESET_CODES.get(u.id);
+      if (prev && Date.now() - prev.sentAt < 60000) {
+        const wait = Math.ceil((60000 - (Date.now() - prev.sentAt)) / 1000);
+        return sendJson(res, { error: `인증번호를 이미 보냈어요. ${wait}초 후에 다시 요청해 주세요` }, 429);
+      }
+      const code = String(crypto.randomBytes(4).readUInt32BE(0) % 1000000).padStart(6, '0');
+      try {
+        await sendEmail(
+          em,
+          `[말콕] 비밀번호 재설정 인증번호 (${code})`,
+          `안녕하세요, 말콕 가계부입니다.\n\n비밀번호 재설정 인증번호는 [ ${code} ] 입니다.\n5분 이내에 앱 화면에 입력해 주세요.\n\n본인이 요청하지 않으셨다면 이 메일을 무시해 주세요.`
+        );
+      } catch (mailErr) {
+        return sendJson(res, { error: mailErr.message || '이메일 발송에 실패했어요' }, 503);
+      }
+      RESET_CODES.set(u.id, { code, email: em, expiresAt: Date.now() + 5 * 60000, sentAt: Date.now(), attempts: 0 });
+      clearAuthFail('reset:' + name.toLowerCase());
+      return sendJson(res, { ok: true, expiresSec: 300 });
+    }
+
+    // 1-4. 비밀번호 재설정 (이메일 6자리 인증코드 필수 · 변경 시 전체 세션 강제 로그아웃)
+    if (p === '/api/auth/reset-password' && req.method === 'POST') {
+      const { username, email, code, newPassword } = await readBody(req);
+      const name = String(username || '').trim();
+      const em = String(email || '').trim().toLowerCase();
+      const cd = String(code || '').replace(/\D/g, '');
+      if (!name || !isValidEmail(em) || cd.length !== 6 || String(newPassword || '').length < 4) {
+        return sendJson(res, { error: '아이디, 이메일, 6자리 인증번호, 새 비밀번호(4자 이상)를 모두 입력해 주세요' }, 400);
+      }
+      const u = findUserByUsername(name);
+      if (!u || String(u.email || '').toLowerCase() !== em) {
+        return sendJson(res, { error: '일치하는 회원 정보를 찾을 수 없어요' }, 404);
+      }
+      const rec = RESET_CODES.get(u.id);
+      if (!rec || rec.email !== em || rec.expiresAt <= Date.now()) {
+        RESET_CODES.delete(u.id);
+        return sendJson(res, { error: '인증번호가 만료되었거나 없어요. 인증번호를 다시 받아주세요' }, 400);
+      }
+      if (rec.code !== cd) {
+        rec.attempts++;
+        if (rec.attempts >= 5) {
+          RESET_CODES.delete(u.id);
+          return sendJson(res, { error: '인증번호를 5회 틀려 폐기되었어요. 새로 발급받아 주세요' }, 400);
+        }
+        return sendJson(res, { error: `인증번호가 일치하지 않아요 (${rec.attempts}/5회)` }, 400);
+      }
       const salt = crypto.randomBytes(16).toString('hex');
       u.salt = salt;
       u.pwHash = hashPassword(newPassword, salt);
+      RESET_CODES.delete(u.id);
+      // 비밀번호 변경 시 기존 모든 기기 세션 강제 로그아웃
+      Object.keys(DB.sessions).forEach(tk => {
+        if (DB.sessions[tk] && DB.sessions[tk].userId === u.id) delete DB.sessions[tk];
+      });
       persistDb();
       return sendJson(res, { ok: true });
     }
 
-    // 2. 로그인
+    // 1-5. 로그인된 계정의 비밀번호 확인 (PIN 분실 시 본인 확인용)
+    if (p === '/api/auth/verify-password' && req.method === 'POST') {
+      const u = getUser(req);
+      if (!u) return sendJson(res, { error: '로그인이 필요해요' }, 401);
+      const rlKey = 'vpw:' + u.id;
+      const rlErr = checkRateLimit(rlKey);
+      if (rlErr) return sendJson(res, { error: rlErr }, 429);
+      const { password } = await readBody(req);
+      const rec = DB.users[u.id];
+      if (!rec || hashPassword(password || '', rec.salt) !== rec.pwHash) {
+        const lockMsg = recordAuthFail(rlKey);
+        return sendJson(res, { error: lockMsg || '계정 비밀번호가 맞지 않아요' }, 401);
+      }
+      clearAuthFail(rlKey);
+      return sendJson(res, { ok: true });
+    }
+
+    // 1-6. 기존 회원 이메일 등록/변경 (현재 비밀번호 확인 필수)
+    if (p === '/api/auth/update-email' && req.method === 'POST') {
+      const u = getUser(req);
+      if (!u) return sendJson(res, { error: '로그인이 필요해요' }, 401);
+      const { password, email } = await readBody(req);
+      const em = String(email || '').trim().toLowerCase();
+      if (!isValidEmail(em)) return sendJson(res, { error: '올바른 이메일 주소를 입력해 주세요' }, 400);
+      const rec = DB.users[u.id];
+      if (!rec || hashPassword(password || '', rec.salt) !== rec.pwHash) {
+        return sendJson(res, { error: '현재 비밀번호가 맞지 않아요' }, 401);
+      }
+      rec.email = em;
+      persistDb();
+      return sendJson(res, { ok: true, email: em });
+    }
+
+    // 2. 로그인 (5회 연속 실패 시 3분 잠금)
     if (p === '/api/auth/login' && req.method === 'POST') {
       const { username, password } = await readBody(req);
-      const u = findUserByUsername(String(username || '').trim());
+      const uname = String(username || '').trim();
+      const rlKey = 'login:' + uname.toLowerCase();
+      const rlErr = checkRateLimit(rlKey);
+      if (rlErr) return sendJson(res, { error: rlErr }, 429);
+      const u = findUserByUsername(uname);
       if (!u || hashPassword(password || '', u.salt) !== u.pwHash) {
-        return sendJson(res, { error: '아이디 또는 비밀번호가 맞지 않아요' }, 401);
+        const lockMsg = recordAuthFail(rlKey);
+        return sendJson(res, { error: lockMsg || '아이디 또는 비밀번호가 맞지 않아요' }, 401);
       }
+      clearAuthFail(rlKey);
       const token = crypto.randomBytes(32).toString('hex');
       DB.sessions[token] = { userId: u.id, expiresAt: Date.now() + 30 * 86400000 };
       persistDb();
-      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user') } });
+      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', email: u.email || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user') } });
     }
 
     // 2-2. 관리자 전용 전체 사용자/DB 조회
@@ -226,6 +438,7 @@ const server = http.createServer(async (req, res) => {
           username: x.username,
           role: x.role || 'user',
           realName: x.realName || '',
+          email: x.email || '',
           phone: x.phone || '',
           birthdate: x.birthdate || '',
           createdAt: x.createdAt || 0,

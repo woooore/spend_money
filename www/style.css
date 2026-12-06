@@ -247,4 +247,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(
 .lg i{width:10px;height:10px;border-radius:50%;flex:none;opacity:.8}
 .lg span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lg small{display:none}
+.lock-forgot{margin-top:16px;background:none;border:0;color:var(--sub);font-size:12.5px;font-weight:600;text-decoration:underline;cursor:pointer;padding:6px 10px}
+.lock-recovery{text-align:left;margin-top:10px}
+.lock-recovery input{margin-top:6px}
+.lock-recovery .btns{margin-top:12px}
 @media(min-width:520px){.donut{flex-direction:row}.legend{grid-template-columns:1fr}.lg small{display:inline;color:var(--sub);font-size:12px}}
