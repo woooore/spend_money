@@ -155,16 +155,16 @@ nav button.on svg{transform:translateY(-1px) scale(1.06)}
 @keyframes pulse{50%{box-shadow:0 0 0 14px color-mix(in srgb,var(--accent) 25%,transparent)}}
 
 /* ── 모달 / 토스트 / 첫 화면 웰컴 로그인 ───── */
-#modal{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(20,10,14,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-#modal.centered{align-items:center;padding:16px;background:var(--bg)}
-#modal.centered #modalBox{border-radius:var(--r-l);max-width:420px;box-shadow:var(--shadow);background:var(--surface);padding:var(--s5) var(--s4)}
+#modal{position:fixed;top:0;left:0;right:0;bottom:0;padding-bottom:var(--kb,0px);background:rgba(20,10,14,.5);z-index:20;display:flex;align-items:flex-end;justify-content:center}
+#modal.centered{align-items:center;padding:16px 16px calc(16px + var(--kb,0px));background:var(--bg)}
+#modal.centered #modalBox{border-radius:var(--r-l);max-width:420px;max-height:calc(100% - 16px);box-shadow:var(--shadow);background:var(--surface);padding:var(--s5) var(--s4)}
 #modal.hidden,#toast.hidden,#voiceSheet.hidden,#lockScreen.hidden{display:none}
 /* ── 리퀴드 글래스 앱 잠금 화면 (PIN · 지문/Face ID) ── */
-#lockScreen{position:fixed;top:0;left:0;right:0;bottom:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px;
+#lockScreen{position:fixed;top:0;left:0;right:0;bottom:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:20px 20px calc(20px + var(--kb,0px));overflow:auto;
   background:var(--bg);background-image:
     radial-gradient(circle at 20% 15%,color-mix(in srgb,var(--accent) 22%,transparent) 0%,transparent 48%),
     radial-gradient(circle at 80% 85%,color-mix(in srgb,var(--inc) 16%,transparent) 0%,transparent 48%)}
-.lock-card{width:100%;max-width:340px;padding:26px 20px 22px;border-radius:28px;text-align:center;
+.lock-card{width:100%;max-width:340px;max-height:calc(100% - 16px);overflow:auto;padding:26px 20px 22px;border-radius:28px;text-align:center;
   background:var(--glass-strong);backdrop-filter:blur(26px) saturate(185%);-webkit-backdrop-filter:blur(26px) saturate(185%);
   border:1px solid var(--glass-border);box-shadow:var(--shadow)}
 .lock-card img{width:56px;height:56px;border-radius:16px;margin-bottom:8px;box-shadow:var(--shadow)}
@@ -181,7 +181,7 @@ nav button.on svg{transform:translateY(-1px) scale(1.06)}
   font-size:21px;font-weight:650;font-family:inherit;cursor:pointer;box-shadow:inset 0 1px 0 var(--glass-hi);transition:transform .1s ease,background-color .14s ease}
 .pin-pad button:active{transform:scale(.92);background:var(--accent-soft)}
 .pin-pad button.fn{font-size:13px;font-weight:600;color:var(--sub)}
-#modalBox{background:var(--bg);width:100%;max-width:720px;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s5) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom,0px));max-height:92vh;overflow:auto;animation:up .22s ease-out}
+#modalBox{background:var(--bg);width:100%;max-width:720px;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s5) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom,0px));max-height:calc(100% - 20px);overflow:auto;-webkit-overflow-scrolling:touch;animation:up .22s ease-out}
 @keyframes up{from{transform:translateY(32px);opacity:.4}}
 #toast{position:fixed;bottom:calc(132px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);background:var(--txt);color:var(--bg);padding:var(--s3) var(--s4);border-radius:var(--r-m);z-index:30;font-size:13px;max-width:92%;box-shadow:var(--shadow)}
 #toast .chip{margin-left:var(--s2);background:transparent;color:var(--bg);border-color:var(--faint)}
@@ -191,8 +191,8 @@ nav button.on svg{transform:translateY(-1px) scale(1.06)}
 .brand-hero p{margin:4px 0 0;font-size:13px;color:var(--sub)}
 
 /* ── 실시간 음성 입력 시트 ─────────────────── */
-#voiceSheet{position:fixed;inset:0;background:rgba(20,10,14,.45);z-index:25;display:flex;align-items:flex-end;justify-content:center}
-.vsheet{background:var(--surface);width:100%;max-width:720px;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s4);box-shadow:var(--shadow);animation:up .2s ease-out}
+#voiceSheet{position:fixed;inset:0;padding-bottom:var(--kb,0px);background:rgba(20,10,14,.45);z-index:25;display:flex;align-items:flex-end;justify-content:center}
+.vsheet{background:var(--surface);width:100%;max-width:720px;max-height:calc(100% - 20px);overflow:auto;-webkit-overflow-scrolling:touch;border-radius:var(--r-l) var(--r-l) 0 0;padding:var(--s4);box-shadow:var(--shadow);animation:up .2s ease-out}
 .vhead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .vwave{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 8px;border-radius:12px;background:var(--accent-soft)}
 .vwave i{display:block;width:3px;height:8px;border-radius:2px;background:var(--accent);animation:wave .9s ease-in-out infinite}
@@ -251,4 +251,5 @@ input:focus,select:focus,textarea:focus{outline:2px solid color-mix(in srgb,var(
 .lock-recovery{text-align:left;margin-top:10px}
 .lock-recovery input{margin-top:6px}
 .lock-recovery .btns{margin-top:12px}
+body.kb-open nav,body.kb-open #fab{opacity:0;pointer-events:none;transform:translateY(120%)}
 @media(min-width:520px){.donut{flex-direction:row}.legend{grid-template-columns:1fr}.lg small{display:inline;color:var(--sub);font-size:12px}}

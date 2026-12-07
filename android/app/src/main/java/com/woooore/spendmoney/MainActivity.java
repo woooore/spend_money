@@ -18,12 +18,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BiometricLockPlugin.class);
         super.onCreate(savedInstanceState);
 
-        // 안드로이드 상단 상태바 및 하단 시스템 내비게이션(홈/백 버튼) 위로 화면이 정확히 배치되도록 여백 적용
+        // 안드로이드 상태바·하단 내비게이션 바 + 키보드(IME) 높이를 함께 반영해 입력창/모달이 키보드에 가려지지 않도록 처리
         View root = findViewById(android.R.id.content);
         if (root != null) {
             ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
                 Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                int bottom = Math.max(bars.bottom, ime.bottom);
+                v.setPadding(bars.left, bars.top, bars.right, bottom);
                 return WindowInsetsCompat.CONSUMED;
             });
         }

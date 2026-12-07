@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1206.1';
+  const APP_VERSION = 'v1207.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -3377,6 +3377,51 @@
       }
     });
   }
+
+  // ---------- 모바일 키보드 대응 (iOS visualViewport 여백 보정 + 입력칸 자동 중앙 스크롤) ----------
+  (function initKeyboardGuard() {
+    let baseH = window.innerHeight;
+    const isInputEl = el => !!(el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(checkbox|radio|button|submit|file)$/i.test(el.type || ''));
+    const syncKb = () => {
+      const vv = window.visualViewport;
+      const vvKb = vv ? Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop)) : 0;
+      if (vvKb > 80) {
+        document.documentElement.style.setProperty('--kb', vvKb + 'px');
+      } else {
+        document.documentElement.style.setProperty('--kb', '0px');
+      }
+      // 안드로이드(adjustResize)에서는 innerHeight 자체가 줄어들고, iOS에서는 vvKb가 커짐
+      const curH = vv ? vv.height : window.innerHeight;
+      if (window.innerHeight > baseH) baseH = window.innerHeight;
+      const kbOpen = (vvKb > 80) || (isInputEl(document.activeElement) && (baseH - curH > 120));
+      document.body.classList.toggle('kb-open', kbOpen);
+      if (kbOpen && isInputEl(document.activeElement)) {
+        const el = document.activeElement;
+        setTimeout(() => { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }, 60);
+      }
+    };
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', syncKb);
+      window.visualViewport.addEventListener('scroll', syncKb);
+    }
+    window.addEventListener('resize', syncKb);
+    document.addEventListener('focusin', e => {
+      if (!isInputEl(e.target)) return;
+      const el = e.target;
+      setTimeout(() => {
+        syncKb();
+        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) {}
+      }, 280);
+    });
+    document.addEventListener('focusout', () => {
+      setTimeout(() => {
+        if (!isInputEl(document.activeElement)) {
+          document.documentElement.style.setProperty('--kb', '0px');
+          document.body.classList.remove('kb-open');
+        }
+      }, 120);
+    });
+  })();
 
   // 백그라운드 10초 이상 경과 후 복귀 시 자동 재잠금
   let bgLeftAt = 0;
