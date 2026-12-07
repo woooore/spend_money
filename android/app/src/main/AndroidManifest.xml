@@ -27,6 +27,25 @@
 
         </activity>
 
+        <activity
+            android:name=".WidgetVoiceActivity"
+            android:theme="@style/Theme.Malkok.Translucent"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:exported="false" />
+
+        <receiver
+            android:name=".MalkokWidgetProvider"
+            android:label="말콕 빠른 기록 (4×1)"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/malkok_widget_info" />
+        </receiver>
+
         <service
             android:name=".PaymentNotificationService"
             android:label="말콕 결제 알림 자동기록"

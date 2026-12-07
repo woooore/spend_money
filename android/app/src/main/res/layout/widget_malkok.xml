@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widgetRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingLeft="10dp"
+    android:paddingRight="10dp"
+    android:paddingTop="6dp"
+    android:paddingBottom="6dp">
+
+    <ImageView
+        android:id="@+id/widgetLogo"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:contentDescription="말콕 열기"
+        android:src="@mipmap/ic_launcher_round" />
+
+    <TextView
+        android:id="@+id/widgetBtnVoice"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1.25"
+        android:background="@drawable/widget_btn_accent"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="🎤 음성 기록"
+        android:textColor="#FFFFFFFF"
+        android:textSize="13.5sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widgetBtnManual"
+        android:layout_width="0dp"
+        android:layout_height="40dp"
+        android:layout_marginStart="6dp"
+        android:layout_weight="1"
+        android:background="@drawable/widget_btn_sub"
+        android:gravity="center"
+        android:maxLines="1"
+        android:text="+ 직접입력"
+        android:textColor="#FF2B2326"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+</LinearLayout>

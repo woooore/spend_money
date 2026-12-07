@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1207.3';
+  const APP_VERSION = 'v1207.4';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -3586,12 +3586,39 @@
     }
   });
 
+  // ---------- 📱 홈 화면 위젯 브릿지 (음성 자동 저장 큐 + 직접입력 바로 열기) ----------
+  let pendingWidgetManual = false;
+  function triggerWidgetManual() {
+    if (lockActive) { pendingWidgetManual = true; return; }
+    setTimeout(() => openForm(), 120);
+  }
+  function initWidgetBridge() {
+    const wb = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.WidgetBridge;
+    if (!wb) return;
+    const drain = async () => {
+      try {
+        const res = await wb.consumePending();
+        if (res && Array.isArray(res.voices) && res.voices.length) {
+          res.voices.forEach(v => { if (v && v.text) handleVoice(v.text); });
+        }
+        if (res && res.action === 'manual') triggerWidgetManual();
+      } catch (e) {}
+    };
+    wb.addListener('widgetVoice', ev => { if (ev && ev.text) handleVoice(ev.text); });
+    wb.addListener('widgetAction', ev => { if (ev && ev.action === 'manual') triggerWidgetManual(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') drain();
+    });
+    setTimeout(drain, 250);
+  }
+
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   $('#prevM').onclick = () => shiftMonth(-1);
   $('#nextM').onclick = () => shiftMonth(1);
   render();
+  initWidgetBridge();
   if (S.settings.lock && S.settings.lock.enabled && S.settings.lock.pinHash) {
-    openLockScreen({ mode: 'unlock' });
+    openLockScreen({ mode: 'unlock', onSuccess: () => { if (pendingWidgetManual) { pendingWidgetManual = false; setTimeout(() => openForm(), 120); } } });
   } else if (!AUTH.token && !S.settings.guestStarted) {
     setTimeout(() => openAuthModal(true), 120);
   }
