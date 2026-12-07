@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1207.5';
+  const APP_VERSION = 'v1207.6';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -2892,7 +2892,9 @@
 
   $('#authBtn').onclick = () => openAuthModal(false);
   if ($('#helpBtn')) $('#helpBtn').onclick = () => { haptic(10); openVoiceOnboarding(true); };
-  if (AUTH.token && getServerUrl()) syncFromServer().catch(() => {});
+  if (AUTH.token && getServerUrl()) {
+    syncFromServer().catch(() => {}).finally(() => { if (typeof drainWidgetQueue === 'function') drainWidgetQueue(); });
+  }
   initPaymentAuto();
   syncDailyReminder(false);
 
@@ -3588,28 +3590,34 @@
 
   // ---------- 📱 홈 화면 위젯 브릿지 (음성 자동 저장 큐 + 직접입력 바로 열기) ----------
   let pendingWidgetManual = false;
+  let drainingWidget = false;
   function triggerWidgetManual() {
     if (lockActive) { pendingWidgetManual = true; return; }
     setTimeout(() => openForm(), 120);
   }
+  async function drainWidgetQueue() {
+    const wb = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.WidgetBridge;
+    if (!wb || drainingWidget) return;
+    drainingWidget = true;
+    try {
+      const res = await wb.consumePending();
+      if (res && Array.isArray(res.voices) && res.voices.length) {
+        res.voices.forEach(v => { if (v && v.text) handleVoice(v.text); });
+      }
+      if (res && res.action === 'manual') triggerWidgetManual();
+    } catch (e) {}
+    finally { drainingWidget = false; }
+  }
   function initWidgetBridge() {
     const wb = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.WidgetBridge;
     if (!wb) return;
-    const drain = async () => {
-      try {
-        const res = await wb.consumePending();
-        if (res && Array.isArray(res.voices) && res.voices.length) {
-          res.voices.forEach(v => { if (v && v.text) handleVoice(v.text); });
-        }
-        if (res && res.action === 'manual') triggerWidgetManual();
-      } catch (e) {}
-    };
-    wb.addListener('widgetVoice', ev => { if (ev && ev.text) handleVoice(ev.text); });
     wb.addListener('widgetAction', ev => { if (ev && ev.action === 'manual') triggerWidgetManual(); });
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') drain();
+      if (document.visibilityState === 'visible') setTimeout(drainWidgetQueue, 120);
     });
-    setTimeout(drain, 250);
+    window.addEventListener('focus', () => setTimeout(drainWidgetQueue, 120));
+    // 비로그인/오프라인 모드면 즉시 큐 비우기 (로그인 상태는 syncFromServer().finally에서 실행해 덮어쓰기 방지!)
+    if (!AUTH.token || !getServerUrl()) setTimeout(drainWidgetQueue, 250);
   }
 
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));

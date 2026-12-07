@@ -133,16 +133,13 @@ public class WidgetVoiceActivity extends AppCompatActivity {
         finished = true;
         destroyRecognizer();
         long now = System.currentTimeMillis();
-        // 앱이 메모리에 살아있으면 즉시 파싱·저장·서버동기화, 꺼져 있으면 큐에 저장해 다음 실행 시 즉시 반영
-        boolean liveSent = WidgetBridgePlugin.dispatchLiveVoiceIfReady(text, now);
-        if (!liveSent) {
-            WidgetBridgePlugin.enqueueVoice(this, text, now);
-        }
-        tvTitle.setText("✅ 말콕 자동 저장 완료!");
+        // 백그라운드 WebView 이벤트 유실을 막기 위해 항상 영구 큐(SharedPreferences)에 먼저 저장!
+        WidgetBridgePlugin.enqueueVoice(this, text, now);
+        tvTitle.setText("✅ 말콕 음성 저장됨!");
         tvTranscript.setText("“" + text + "”");
-        tvStatus.setText(liveSent ? "가계부에 바로 기록되었어요" : "말콕 가계부에 자동 저장 예약되었어요");
-        Toast.makeText(this, "✅ 말콕 저장: " + text, Toast.LENGTH_SHORT).show();
-        handler.postDelayed(this::finish, 650);
+        tvStatus.setText("말콕을 열면 자동으로 가계부에 기록돼요");
+        Toast.makeText(this, "✅ 말콕 저장됨: " + text, Toast.LENGTH_SHORT).show();
+        handler.postDelayed(this::finish, 600);
     }
 
     private void cancelAndClose() {

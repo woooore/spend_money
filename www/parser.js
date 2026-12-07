@@ -186,20 +186,31 @@
   function detectDate(text, now) {
     const d = new Date(now);
     let m;
-    if (/사흘\s?전/.test(text)) d.setDate(d.getDate() - 3);
+    if (/글피/.test(text)) d.setDate(d.getDate() + 3);
+    else if (/내일\s*모레|모레/.test(text)) d.setDate(d.getDate() + 2);
+    else if (/내일/.test(text)) d.setDate(d.getDate() + 1);
+    else if ((m = text.match(/(\d+)\s?일\s?(?:후|뒤)/))) d.setDate(d.getDate() + +m[1]);
+    else if (/사흘\s?전/.test(text)) d.setDate(d.getDate() - 3);
     else if (/나흘\s?전/.test(text)) d.setDate(d.getDate() - 4);
     else if (/그저께|그제|엊그제/.test(text)) d.setDate(d.getDate() - 2);
     else if (/어제/.test(text)) d.setDate(d.getDate() - 1);
     else if ((m = text.match(/(\d+)\s?일\s?전/))) d.setDate(d.getDate() - +m[1]);
     else if ((m = text.match(/(\d{1,2})\s?월\s?(\d{1,2})\s?일/))) {
       d.setDate(1); d.setMonth(+m[1] - 1); d.setDate(+m[2]);
-      if (d > new Date(now.getTime() + 864e5 * 31)) d.setFullYear(d.getFullYear() - 1);
+      if (d > new Date(now.getTime() + 864e5 * 180)) d.setFullYear(d.getFullYear() - 1);
+    } else if ((m = text.match(/다음\s*주\s*([일월화수목금토])요일/))) {
+      const target = WEEKDAYS[m[1]];
+      const diff = ((target - d.getDay() + 7) % 7) + 7;
+      d.setDate(d.getDate() + diff);
+    } else if ((m = text.match(/이번\s*주\s*([일월화수목금토])요일/))) {
+      const target = WEEKDAYS[m[1]];
+      d.setDate(d.getDate() + (target - d.getDay()));
     } else if ((m = text.match(/(?:지난\s*주?\s*)?([일월화수목금토])요일/))) {
       const target = WEEKDAYS[m[1]];
       let diff = (d.getDay() - target + 7) % 7;
       if (diff === 0 && /지난/.test(m[0])) diff = 7;
       d.setDate(d.getDate() - diff);
-    } else if ((m = text.match(/(?<![0-9])(\d{1,2})\s?일(?!\s?(?:전|간|동안|차|시불))/))) {
+    } else if ((m = text.match(/(?<![0-9])(\d{1,2})\s?일(?!\s?(?:전|후|뒤|간|동안|차|시불))/))) {
       if (+m[1] >= 1 && +m[1] <= 31) d.setDate(+m[1]);
     }
     return ymd(d);
@@ -342,7 +353,8 @@
     // 날짜 표현을 먼저 파악 후 숫자형 날짜("11월 10일", "3일 전")는 work에서 제거해 금액 오인식 방지
     const date = detectDate(text, now);
     work = work
-      .replace(/(?:사흘\s?전|나흘\s?전|그저께|그제|엊그제|어제|오늘|\d+\s?일\s?전|\d{1,2}\s?월\s?\d{1,2}\s?일|(?:지난\s*주?\s*)?[일월화수목금토]요일)(?:은|는|에는|에|도)?/g, ' ')
+      .replace(/(?:글피|내일\s*모레|모레|내일|사흘\s?전|나흘\s?전|그저께|그제|엊그제|어제|오늘|\d+\s?일\s?(?:전|후|뒤)|\d{1,2}\s?월\s?\d{1,2}\s?일|(?:지난|이번|다음)\s*주?\s*[일월화수목금토]요일|[일월화수목금토]요일)(?:은|는|에는|에|도)?/g, ' ')
+      .replace(/(?:쓸\s*예정(?:이야|임)?|쓸\s*거(?:야|에요|예요)?|쓸게(?:요)?|결제\s*예정|나갈\s*예정|지출\s*예정|예정(?:이야|임)?)/g, ' ')
       .replace(/(?<![0-9])\d{1,2}\s?일(?!\s?(?:전|간|동안|차|시불))(?:은|는|에는|에)?/g, ' ');
 
     // 결제수단(카드 별명) 찾기: 긴 별명 우선
@@ -510,7 +522,7 @@
     };
   }
 
-  const HAS_DATE_WORD_RE = /사흘\s?전|나흘\s?전|그저께|그제|엊그제|어제|오늘|\d+\s?일\s?전|\d{1,2}\s?월\s?\d{1,2}\s?일|(?:지난\s*주?\s*)?[일월화수목금토]요일|(?<![0-9])\d{1,2}\s?일(?!\s?(?:전|간|동안|차|시불))/;
+  const HAS_DATE_WORD_RE = /글피|내일\s*모레|모레|내일|사흘\s?전|나흘\s?전|그저께|그제|엊그제|어제|오늘|\d+\s?일\s?(?:전|후|뒤)|\d{1,2}\s?월\s?\d{1,2}\s?일|(?:지난|이번|다음)\s*주?\s*[일월화수목금토]요일|[일월화수목금토]요일|(?<![0-9])\d{1,2}\s?일(?!\s?(?:전|후|뒤|간|동안|차|시불))/;
 
   // 한 절 안에 연결어 없이 여러 금액이 나열된 경우 분리 ("점심 만원 커피 오천원", "만원짜리 충전기 오천원짜리 케이블")
   function splitJuxtaposedAmounts(chunk) {
