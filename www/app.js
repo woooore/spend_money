@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1207.1';
+  const APP_VERSION = 'v1207.2';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -172,16 +172,22 @@
     return data;
   }
   let syncTimer = null;
+  function isOtherMemberTx(t) {
+    if (!t || !S.family || !S.family.me || !t.memberId) return false;
+    return t.memberId !== S.family.me.userId;
+  }
   function getSharedPayload() {
-    return { txs: S.txs || [], recurring: S.recurring || [], recurringSkips: S.recurringSkips || [], goals: S.goals || [] };
+    // 가족 방에는 내 지출·수입 내역(txs)만 공유 (목표·고정비·카드·설정은 각자 개인 DB에 독립 유지)
+    return { txs: (S.txs || []).filter(t => !isOtherMemberTx(t)) };
   }
   function scheduleSync() {
     if (!AUTH.token || !getServerUrl()) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => {
-      // 개인 설정/카드/즐겨찾기 등은 개인 DB에 독립 저장
-      apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) }).catch(() => {});
-      // 가족 방에 연동 중이면 공동 내역(txs·고정비·목표)만 가족 방에 동기화
+      // 개인 DB에는 내 내역·목표·고정비·카드·설정만 독립 저장 (다른 가족 내역 제외)
+      const personalData = Object.assign({}, S, { txs: (S.txs || []).filter(t => !isOtherMemberTx(t)) });
+      apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: personalData }) }).catch(() => {});
+      // 가족 방에 연동 중이면 내 지출·수입 내역(txs)만 가족 방에 병합 동기화 (타인 내역은 서버에서 원본 보존)
       if (S.family && !S.family.isLocal && S.family.id) {
         apiFetch('/api/family/data', { method: 'PUT', body: JSON.stringify({ sharedData: getSharedPayload() }) }).catch(() => {});
       }
@@ -847,8 +853,8 @@
       <p class="muted" style="margin:0 0 8px">${AUTH.user ? `<b>${esc(AUTH.user.username)}</b>님으로 로그인 중 (자동 동기화)` : '로그인하면 휴대폰·PC 어디서나 내역이 동기화되고, 가족 연동도 가능해요.'}</p>
       <div class="btns" style="margin-top:8px"><button class="btn" id="openAuth">${AUTH.user ? '계정 관리 / 동기화' : '로그인 · 회원가입'}</button></div></div>
     <div class="box"><h3>👨‍👩‍👧 가족(부부) 공동 가계부 연동</h3>
-      ${fam ? `<p class="muted" style="margin:0 0 8px"><b>${esc(fam.name)}</b> · 입장코드 <b style="color:var(--accent);letter-spacing:1px">${esc(fam.code)}</b>${fam.isLocal ? ' (로컬 테스트)' : ''}<br>구성원: ${fam.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 내 설정/카드는 각자 따로 유지돼요</p>`
-            : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 부부·가족의 지출 내역만 하나로 합치고, 테마·카드·월급 등 개인 설정은 각자 다르게 유지할 수 있어요.</p>'}
+      ${fam ? `<p class="muted" style="margin:0 0 8px"><b>${esc(fam.name)}</b> · 입장코드 <b style="color:var(--accent);letter-spacing:1px">${esc(fam.code)}</b>${fam.isLocal ? ' (로컬 테스트)' : ''}<br>구성원: ${fam.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 지출·수입 내역만 조회 공유 (상대방 내역 수정 불가 · 목표/고정비/설정은 각자 독립)</p>`
+            : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 가족의 지출·수입 내역만 서로 볼 수 있게 공유하고, 저축 목표·고정비·카드·설정은 각자 따로 유지해요.</p>'}
       <div class="btns" style="margin-top:6px"><button class="btn ${fam ? 'gray' : ''}" id="openFamily">${fam ? '가족 방 관리 / 구성원 추가' : '가족 방 만들기 · 입장하기'}</button></div></div>
     <div class="box"><h3>⏰ 매일 가계부 작성 알림</h3>
       <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 팝업 알림을 보내드려요.</p>
@@ -1022,6 +1028,25 @@
   }
 
   function openForm(t, preset) {
+    // 다른 가족 구성원이 작성한 내역은 조회 전용 (수정·삭제 불가)
+    if (t && isOtherMemberTx(t)) {
+      const owner = `${t.memberEmoji || '👤'} ${t.memberName || '가족'}`;
+      const pay = payLabelOf(t) || '결제수단 미지정';
+      openModal(`<h3 style="margin-top:0">${esc(owner)}님의 내역</h3>
+        <div class="box" style="background:var(--surface2);box-shadow:none;padding:14px">
+          <div style="font-size:22px;font-weight:800;color:${t.type === 'income' ? 'var(--inc)' : 'var(--exp)'};margin-bottom:8px">${t.type === 'income' ? '+' : '-'}${won(t.amount)}</div>
+          <div style="font-size:15px;font-weight:700;margin-bottom:6px">${ICON[t.category] || '📌'} ${esc(t.memo || t.category)}</div>
+          <div class="muted" style="font-size:13px;line-height:1.7">
+            📅 날짜: <b>${esc(t.date)}</b><br>
+            🏷️ 카테고리: <b>${esc(t.category)}</b><br>
+            💳 결제수단: <b>${esc(pay)}</b>${t.installment > 1 ? ` (${t.installment}개월 할부)` : ''}
+          </div>
+        </div>
+        <div class="note">🔒 다른 가족 구성원이 기록한 내역은 조회만 가능하며 수정·삭제할 수 없어요.</div>
+        <div class="btns"><button type="button" class="btn gray" id="roClose">닫기</button></div>`);
+      $('#roClose').onclick = closeModal;
+      return;
+    }
     const isNew = !t;
     t = t || Object.assign({ id: uid(), type: 'expense', amount: '', date: selDay, category: '식비', memo: '', installment: 1, interestFree: true, cardId: (S.cards.find(c => c.isDefault) || {}).id || null, payment: S.cards.some(c => c.isDefault) ? 'card' : 'none' }, preset || {});
     const instOpts = [1, 2, 3, 6, 10, 12, 24];
@@ -2099,7 +2124,7 @@
         const memo = $(`.bMemo[data-i="${i}"]`).value.trim() || cat;
         const pay = $(`.bPayRow[data-i="${i}"]`).value;
         const cardId = cardOf(pay) ? pay : null, payment = cardId ? 'card' : pay;
-        S.txs.push({ id: uid(), type: it.type || 'expense', amount: amt, date, category: cat, memo, cardId, payment });
+        S.txs.push(stampMember({ id: uid(), type: it.type || 'expense', amount: amt, date, category: cat, memo, cardId, payment }));
         added++; lastDate = date;
       });
       if (!added) return toast('저장할 내역을 선택해 주세요');
@@ -2123,16 +2148,13 @@
     } else if (S.txs.length || S.cards.length) {
       await apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) });
     }
-    // 가족 방에 가입돼 있으면 공동 내역(txs·고정비·목표)만 병합, 개인 설정/카드는 그대로 유지
+    // 가족 방에 가입돼 있으면 가족 지출·수입 내역(txs)만 병합, 목표·고정비·카드·설정은 개인 그대로 유지
     try {
       const fr = await apiFetch('/api/family');
       if (fr && fr.family) {
         S.family = { ...fr.family, me: fr.me, members: fr.members || [], isLocal: false };
-        if (fr.sharedData) {
-          S.txs = fr.sharedData.txs || S.txs;
-          S.recurring = fr.sharedData.recurring || S.recurring;
-          S.recurringSkips = fr.sharedData.recurringSkips || S.recurringSkips;
-          S.goals = fr.sharedData.goals || S.goals;
+        if (fr.sharedData && Array.isArray(fr.sharedData.txs)) {
+          S.txs = fr.sharedData.txs;
         }
       }
     } catch (e) {}
@@ -2655,8 +2677,9 @@
         };
       }
       $('#fmLeave').onclick = async () => {
-        if (!confirm('가족 방에서 나갈까요? (내 기기에 남은 데이터는 유지돼요)')) return;
+        if (!confirm('가족 방에서 나갈까요? (내가 기록한 내역과 목표·설정은 그대로 유지돼요)')) return;
         if (!fam.isLocal && canServer) { try { await apiFetch('/api/family/leave', { method: 'POST' }); } catch (e) {} }
+        S.txs = (S.txs || []).filter(t => !isOtherMemberTx(t));
         delete S.family; memberFilter = 'all'; save(); closeModal(); render(); toast('가족 방에서 나왔어요');
       };
       return;
@@ -2664,7 +2687,7 @@
 
     let mode = 'create';
     openModal(`<h3 style="margin-top:0">👨‍👩‍👧 가족(부부) 연동</h3>
-      <p class="muted" style="margin:0 0 10px">지출·고정비·목표만 하나로 합치고, 테마·카드·월급·알림 설정은 서로 다르게 유지돼요.</p>
+      <p class="muted" style="margin:0 0 10px">지출·수입 내역만 서로 조회할 수 있게 공유하고, 상대방 내역은 수정·삭제할 수 없어요. 저축 목표·고정비·카드·설정은 각자 따로 유지돼요.</p>
       <div class="seg" id="famSeg" style="margin-bottom:10px">
         <button type="button" data-m="create" class="on i">방 만들기</button>
         <button type="button" data-m="join">입장코드로 합류</button>
@@ -2726,11 +2749,8 @@
             body: JSON.stringify({ code, password: pw, displayName, emoji: selEm, sharedData: getSharedPayload() })
           });
           S.family = { ...d.family, me: { userId: AUTH.user.id, displayName, emoji: selEm }, members: d.members, isLocal: false };
-          if (d.sharedData) {
-            S.txs = d.sharedData.txs || S.txs;
-            S.recurring = d.sharedData.recurring || S.recurring;
-            S.recurringSkips = d.sharedData.recurringSkips || S.recurringSkips;
-            S.goals = d.sharedData.goals || S.goals;
+          if (d.sharedData && Array.isArray(d.sharedData.txs)) {
+            S.txs = d.sharedData.txs;
           }
           save(); closeModal(); render();
           toast(`"${d.family.name}" 가족 방에 합류했어요 ✨`);

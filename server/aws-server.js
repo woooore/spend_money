@@ -508,11 +508,17 @@ const server = http.createServer(async (req, res) => {
       const dName = String(displayName || u.username).trim() || u.username;
       const em = String(emoji || '👨').trim() || '👨';
 
+      const stampMine = list => (Array.isArray(list) ? list : []).filter(t => t && t.id).map(t => Object.assign({}, t, {
+        memberId: u.id,
+        memberName: t.memberName || dName,
+        memberEmoji: t.memberEmoji || em
+      }));
+      const initTxs = stampMine(sharedData && sharedData.txs);
       DB.families[fid] = { id: fid, code, name: roomName, pwHash, salt, createdAt: now };
       DB.familyMembers[u.id] = { familyId: fid, displayName: dName, emoji: em, joinedAt: now };
-      DB.familyData[fid] = { payload: sharedData || { txs: [], recurring: [], recurringSkips: [], goals: [] }, updatedAt: now };
+      DB.familyData[fid] = { payload: { txs: initTxs }, updatedAt: now };
       persistDb();
-      return sendJson(res, { family: { id: fid, code, name: roomName }, members: getFamilyMembersList(fid) });
+      return sendJson(res, { family: { id: fid, code, name: roomName }, members: getFamilyMembersList(fid), sharedData: { txs: initTxs } });
     }
 
     if (p === '/api/family/join' && req.method === 'POST') {
@@ -530,14 +536,13 @@ const server = http.createServer(async (req, res) => {
       const em = String(emoji || '👩').trim() || '👩';
       DB.familyMembers[u.id] = { familyId: fam.id, displayName: dName, emoji: em, joinedAt: now };
 
-      const curShared = (DB.familyData[fam.id] && DB.familyData[fam.id].payload) || { txs: [], recurring: [], recurringSkips: [], goals: [] };
-      const inc = sharedData || {};
-      const merged = {
-        txs: mergeById(curShared.txs, inc.txs),
-        recurring: mergeById(curShared.recurring, inc.recurring),
-        recurringSkips: [...new Set([...(curShared.recurringSkips || []), ...(inc.recurringSkips || [])])],
-        goals: mergeById(curShared.goals, inc.goals)
-      };
+      const curTxs = (DB.familyData[fam.id] && DB.familyData[fam.id].payload && Array.isArray(DB.familyData[fam.id].payload.txs))
+        ? DB.familyData[fam.id].payload.txs : [];
+      const incTxs = (sharedData && Array.isArray(sharedData.txs) ? sharedData.txs : [])
+        .filter(t => t && t.id && (!t.memberId || t.memberId === u.id))
+        .map(t => Object.assign({}, t, { memberId: u.id, memberName: t.memberName || dName, memberEmoji: t.memberEmoji || em }));
+      // 가족 공유는 지출/수입 내역(txs)만 공유 (목표·고정비·카드·설정은 각자 개인 DB에 독립 유지)
+      const merged = { txs: mergeById(curTxs, incTxs) };
       DB.familyData[fam.id] = { payload: merged, updatedAt: now };
       persistDb();
       return sendJson(res, { family: { id: fam.id, code: fam.code, name: fam.name }, members: getFamilyMembersList(fam.id), sharedData: merged });
@@ -550,11 +555,12 @@ const server = http.createServer(async (req, res) => {
       if (!m || !DB.families[m.familyId]) return sendJson(res, { family: null, members: [], sharedData: null });
       const fam = DB.families[m.familyId];
       const fd = DB.familyData[fam.id];
+      const txs = (fd && fd.payload && Array.isArray(fd.payload.txs)) ? fd.payload.txs : [];
       return sendJson(res, {
         family: { id: fam.id, code: fam.code, name: fam.name },
         me: { userId: u.id, displayName: m.displayName, emoji: m.emoji },
         members: getFamilyMembersList(fam.id),
-        sharedData: fd ? fd.payload : null,
+        sharedData: { txs },
         updatedAt: fd ? (fd.updatedAt || 0) : 0
       });
     }
@@ -566,9 +572,23 @@ const server = http.createServer(async (req, res) => {
       if (!m) return sendJson(res, { error: '가입된 가족 방이 없어요' }, 404);
       const body = await readBody(req);
       const now = Date.now();
-      DB.familyData[m.familyId] = { payload: body.sharedData || {}, updatedAt: now };
+      const curTxs = (DB.familyData[m.familyId] && DB.familyData[m.familyId].payload && Array.isArray(DB.familyData[m.familyId].payload.txs))
+        ? DB.familyData[m.familyId].payload.txs : [];
+      // 보안·권한 보호: 다른 가족 구성원이 작성한 내역은 절대 수정·삭제 불가 (원본 그대로 보존)
+      const otherTxs = curTxs.filter(t => t && t.memberId && t.memberId !== u.id);
+      const otherIds = new Set(otherTxs.map(t => t.id));
+      const incTxs = (body.sharedData && Array.isArray(body.sharedData.txs)) ? body.sharedData.txs : [];
+      const myTxs = incTxs
+        .filter(t => t && t.id && !otherIds.has(t.id) && (!t.memberId || t.memberId === u.id))
+        .map(t => Object.assign({}, t, {
+          memberId: u.id,
+          memberName: t.memberName || m.displayName,
+          memberEmoji: t.memberEmoji || m.emoji
+        }));
+      const mergedTxs = otherTxs.concat(myTxs);
+      DB.familyData[m.familyId] = { payload: { txs: mergedTxs }, updatedAt: now };
       persistDb();
-      return sendJson(res, { ok: true, updatedAt: now });
+      return sendJson(res, { ok: true, updatedAt: now, txs: mergedTxs });
     }
 
     if (p === '/api/family/leave' && req.method === 'POST') {
