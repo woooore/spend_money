@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1207.2';
+  const APP_VERSION = 'v1207.3';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -138,7 +138,8 @@
   let selDay = Parser.ymd(new Date());
   let tab = 'calendar';
   let query = '';
-  let memberFilter = 'all'; // 가족 연동 시 'all' 또는 특정 구성원 userId
+  let memberFilter = null; // 가족 연동 시 기본 본인(me.userId), 'all' 또는 특정 구성원 userId
+  let catMemberFilter = null; // 통계 > 카테고리별 지출 카드 내 미니 탭 ('all' 또는 userId)
 
   function load() {
     try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) {}
@@ -193,10 +194,25 @@
       }
     }, 500);
   }
-  const getFamilyMembers = () => (S.family && Array.isArray(S.family.members)) ? S.family.members : [];
+  const getFamilyMembers = () => {
+    const raw = (S.family && Array.isArray(S.family.members)) ? S.family.members : [];
+    const myId = S.family && S.family.me ? S.family.me.userId : null;
+    if (!myId) return raw;
+    // 본인 계정이 항상 맨 앞(0번)에 오도록 정렬
+    return [...raw].sort((a, b) => (a.userId === myId ? -1 : (b.userId === myId ? 1 : 0)));
+  };
   const getDefaultMember = () => {
     if (!S.family || !S.family.me) return null;
     return S.family.me;
+  };
+  const resolveMemberFilter = () => {
+    const fMems = getFamilyMembers();
+    if (fMems.length < 2) { memberFilter = 'all'; return 'all'; }
+    const myId = (S.family && S.family.me && S.family.me.userId) || fMems[0].userId;
+    if (!memberFilter || (memberFilter !== 'all' && !fMems.some(m => m.userId === memberFilter))) {
+      memberFilter = myId; // 기본값: 본인 계정 먼저!
+    }
+    return memberFilter;
   };
   function stampMember(tx, override) {
     const m = (override && override.memberName)
@@ -224,9 +240,10 @@
     const fmtMD = d => `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
     return { start: Parser.ymd(startDate), end: Parser.ymd(endDate), startDate, endDate, label: `${fmtMD(startDate)}~${fmtMD(endDate)}` };
   }
-  const periodTxs = baseDate => {
+  const periodTxs = (baseDate, mfOverride) => {
     const r = periodRange(baseDate);
-    return S.txs.filter(t => t.date >= r.start && t.date <= r.end && (memberFilter === 'all' || t.memberId === memberFilter));
+    const mf = mfOverride !== undefined ? mfOverride : resolveMemberFilter();
+    return S.txs.filter(t => t.date >= r.start && t.date <= r.end && (mf === 'all' || t.memberId === mf));
   };
   const monthTxs = k => {
     const [y, m] = k.split('-').map(Number);
@@ -330,12 +347,26 @@
       ab.textContent = AUTH.user ? '👤 ' + AUTH.user.username : '로그인';
       ab.classList.toggle('on', !!AUTH.user);
     }
+    const fMems = getFamilyMembers();
+    const activeMf = resolveMemberFilter();
     const pr = periodRange(cur);
     $('#monthTitle').innerHTML = `${cur.getFullYear()}년 ${cur.getMonth() + 1}월${getStartDay() > 1 ? `<div style="font-size:11px;font-weight:500;color:var(--mut);margin-top:2px">${pr.label}</div>` : ''}`;
     const txs = periodTxs(cur);
     const inc = txs.filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
     const exp = txs.filter(t => t.type === 'expense').reduce((a, t) => a + effectiveAmount(t), 0);
-    $('#summary').innerHTML = `<div><small>수입</small><b class="inc">${won(inc)}</b></div><div><small>지출</small><b class="exp">${won(exp)}</b></div><div><small>합계</small><b>${won(inc - exp)}</b></div>`;
+    // 전체 모드일 때 하단에 구성원별 지출 요약 칩 표시 (클릭 시 해당 구성원 탭으로 즉시 이동)
+    let sumMemHtml = '';
+    if (fMems.length >= 2 && activeMf === 'all') {
+      const chips = fMems.map(m => {
+        const mExp = txs.filter(t => t.type === 'expense' && t.memberId === m.userId).reduce((a, t) => a + effectiveAmount(t), 0);
+        return `<span class="sum-m" data-sum-fm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)} <b class="exp" style="font-size:12px">-${won(mExp)}</b></span>`;
+      }).join('');
+      sumMemHtml = `<div class="sum-members">${chips}</div>`;
+    }
+    $('#summary').innerHTML = `<div><small>수입</small><b class="inc">${won(inc)}</b></div><div><small>지출</small><b class="exp">${won(exp)}</b></div><div><small>합계</small><b>${won(inc - exp)}</b></div>${sumMemHtml}`;
+    $('#summary').querySelectorAll('[data-sum-fm]').forEach(el => {
+      el.onclick = () => { haptic(10); memberFilter = el.dataset.sumFm; catMemberFilter = memberFilter; render(); };
+    });
 
     // 오늘 써도 되는 돈 (일일 권장 예산 배너)
     let dBar = $('#dailyBar');
@@ -360,23 +391,25 @@
       dBar.innerHTML = '';
     }
 
-    // 👨‍👩‍👧 가족 구성원 필터 바 (2명 이상일 때만 표시)
+    // 👨‍👩‍👧 가족 구성원 필터 바 (본인 계정 먼저 → 다른 가족 → 전체 순)
     let fBar = $('#familyBar');
     if (!fBar) {
       fBar = document.createElement('div');
       fBar.id = 'familyBar';
       dBar.insertAdjacentElement('afterend', fBar);
     }
-    const fMems = getFamilyMembers();
+    const myId = S.family && S.family.me ? S.family.me.userId : null;
     if (fMems.length >= 2) {
-      if (memberFilter !== 'all' && !fMems.some(m => m.userId === memberFilter)) memberFilter = 'all';
       fBar.innerHTML = `<div class="chips" style="margin:0 16px 10px;justify-content:center">
-        <button type="button" class="chip ${memberFilter === 'all' ? 'on' : ''}" data-fm="all">👨‍👩‍👧 전체</button>
-        ${fMems.map(m => `<button type="button" class="chip ${memberFilter === m.userId ? 'on' : ''}" data-fm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)}</button>`).join('')}
+        ${fMems.map(m => `<button type="button" class="chip ${activeMf === m.userId ? 'on' : ''}" data-fm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)}${m.userId === myId ? ' <small style="opacity:.78">(나)</small>' : ''}</button>`).join('')}
+        <button type="button" class="chip ${activeMf === 'all' ? 'on' : ''}" data-fm="all">👨‍👩‍👧 전체</button>
       </div>`;
       fBar.onclick = e => {
         const b = e.target.closest('[data-fm]'); if (!b) return;
-        memberFilter = b.dataset.fm; render();
+        haptic(10);
+        memberFilter = b.dataset.fm;
+        catMemberFilter = memberFilter;
+        render();
       };
     } else {
       memberFilter = 'all';
@@ -497,7 +530,8 @@
       h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}${star}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}</div>`;
     }
     h += '</div>';
-    const list = S.txs.filter(t => t.date === selDay);
+    const mf = resolveMemberFilter();
+    const list = S.txs.filter(t => t.date === selDay && (mf === 'all' || t.memberId === mf));
     h += `<div class="box" style="margin-top:12px"><h3>${selDay} 내역</h3>${list.length ? list.map(txRow).join('') : '<div class="empty">내역이 없어요</div>'}</div>`;
     el.innerHTML = h;
     el.querySelectorAll('.day').forEach(e => e.onclick = () => { selDay = e.dataset.d; renderCalendar(); });
@@ -512,7 +546,7 @@
         category: f.category || '식비', memo: f.memo,
         cardId, payment: cardId ? 'card' : (f.payment || 'none')
       };
-      S.txs.push(tx); save(); render();
+      S.txs.push(stampMember(tx)); save(); render();
       const t = $('#toast');
       t.innerHTML = `⚡ ${esc(tx.memo)} -${won(tx.amount)} 기록 완료! <button id="undoFav" class="chip">되돌리기</button>`;
       t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 5000);
@@ -541,10 +575,11 @@
     let h = '';
     if (!txs.length) h = '<div class="empty">내역이 없어요</div>';
     let last = '';
+    const mf = resolveMemberFilter();
     for (const t of txs) {
       if (t.date !== last) {
         last = t.date;
-        const day = S.txs.filter(x => x.date === t.date);
+        const day = S.txs.filter(x => x.date === t.date && (mf === 'all' || x.memberId === mf));
         h += `<div class="dayhdr"><span>${t.date.slice(5)} (${'일월화수목금토'[new Date(t.date).getDay()]})</span><span>-${won(day.filter(x => x.type === 'expense').reduce((a, x) => a + effectiveAmount(x), 0))}</span></div>`;
       }
       h += `<div class="box" style="padding:0 12px;margin-bottom:4px">${txRow(t)}</div>`;
@@ -553,15 +588,49 @@
     bindTx(box);
   }
 
+  function buildInsightsFor(list, prefixHtml = '') {
+    const out = [];
+    const listTotal = list.reduce((a, t) => a + effectiveAmount(t), 0);
+    const impTxs = list.filter(t => t.mood === 'impulse');
+    if (impTxs.length) {
+      const impSum = impTxs.reduce((a, t) => a + effectiveAmount(t), 0);
+      out.push(`${prefixHtml}😅 <b>아까웠던(충동) 소비 ${impTxs.length}건 · ${won(impSum)}</b> — 다음 달엔 이만큼 바로 아낄 수 있어요!`);
+    }
+    const leakTxs = list.filter(t => /카페|커피|스타벅스|메가커피|컴포즈|빽다방|투썸|이디야|배달|배민|요기요|쿠팡이츠|편의점|gs25|cu|세븐일레븐/i.test(t.memo || ''));
+    if (leakTxs.length >= 2) {
+      const leakSum = leakTxs.reduce((a, t) => a + effectiveAmount(t), 0);
+      const saveYr = Math.round((leakSum / leakTxs.length) * 4 * 12);
+      out.push(`${prefixHtml}☕ 카페·배달·편의점에 <b>${leakTxs.length}회 / ${won(leakSum)}</b> 썼어요 — 주 1회만 줄여도 연 <b>${won(saveYr)}</b> 절약!`);
+    }
+    const wknd = { s: 0, d: new Set() }, wkdy = { s: 0, d: new Set() };
+    list.filter(t => !t.recurringId).forEach(t => {
+      const dw = new Date(t.date + 'T00:00:00').getDay();
+      const target = (dw === 0 || dw === 6) ? wknd : wkdy;
+      target.s += effectiveAmount(t); target.d.add(t.date);
+    });
+    if (wknd.d.size && wkdy.d.size) {
+      const wAvg = wknd.s / wknd.d.size, dAvg = wkdy.s / wkdy.d.size;
+      if (wAvg > dAvg * 1.4) out.push(`${prefixHtml}📅 주말 하루 평균 지출(${won(wAvg)})이 평일(${won(dAvg)})보다 <b>${(wAvg / Math.max(1, dAvg)).toFixed(1)}배</b> 많아요`);
+    }
+    const recSum = list.filter(t => t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
+    if (recSum > 0 && listTotal > 0) {
+      out.push(`${prefixHtml}🔁 고정비가 이번 달 지출의 <b>${Math.round(recSum / listTotal * 100)}%</b> (${won(recSum)})를 차지해요`);
+    }
+    return out;
+  }
+
   function renderStats() {
     const el = $('#tab-stats');
+    const fMems = getFamilyMembers();
+    const activeMf = resolveMemberFilter();
+    const isFamilyAll = fMems.length >= 2 && activeMf === 'all';
+    const activeMemberObj = fMems.find(m => m.userId === activeMf);
     const pr = periodRange(cur);
     const prevDate = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
     const prevPr = periodRange(prevDate);
     const txs = periodTxs(cur).filter(t => t.type === 'expense');
     const total = txs.reduce((a, t) => a + effectiveAmount(t), 0);
     const by = {}; txs.forEach(t => by[t.category] = (by[t.category] || 0) + effectiveAmount(t));
-    const arr = Object.entries(by).sort((a, b) => b[1] - a[1]);
     const bud = +S.settings.budget || 0;
     let h = '';
     if (bud) {
@@ -570,7 +639,7 @@
       <p class="muted">${won(total)} / ${won(bud)} (${Math.round(total / bud * 100)}%) · ${total > bud ? '<b class="exp">' + won(total - bud) + ' 초과</b>' : '남은 예산 ' + won(bud - total)}</p></div>`;
     }
 
-    // 지난달 이맘때 대비 지출 비교
+    // 지난달 이맘때 대비 지출 비교 (전체 모드 시 구성원별 이름+증감 함께 표시)
     const todayS = Parser.ymd(nowKST());
     const cutoff = (todayS >= pr.start && todayS <= pr.end) ? todayS : pr.end;
     const elapsedDays = Math.max(0, Math.round((new Date(cutoff + 'T00:00:00') - new Date(pr.start + 'T00:00:00')) / 864e5));
@@ -587,44 +656,50 @@
       const curBy = {}; curSoFar.forEach(t => curBy[t.category] = (curBy[t.category] || 0) + effectiveAmount(t));
       const catDiffs = [...new Set([...Object.keys(curBy), ...Object.keys(prevBy)])].map(c => ({ c, d: (curBy[c] || 0) - (prevBy[c] || 0) })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
       const top = catDiffs[0];
+      const whoLabel = activeMemberObj ? `${esc(activeMemberObj.emoji || '👤')} ${esc(activeMemberObj.displayName)}님은 ` : (isFamilyAll ? '가족 전체는 ' : '');
+      let memCompHtml = '';
+      if (isFamilyAll) {
+        memCompHtml = fMems.map(m => {
+          const mCur = curSoFar.filter(t => t.memberId === m.userId);
+          const mPrev = prevSoFar.filter(t => t.memberId === m.userId);
+          const mc = mCur.reduce((a, t) => a + effectiveAmount(t), 0);
+          const mp = mPrev.reduce((a, t) => a + effectiveAmount(t), 0);
+          const md = mc - mp;
+          const mCurBy = {}; mCur.forEach(t => mCurBy[t.category] = (mCurBy[t.category] || 0) + effectiveAmount(t));
+          const mPrevBy = {}; mPrev.forEach(t => mPrevBy[t.category] = (mPrevBy[t.category] || 0) + effectiveAmount(t));
+          const mTop = [...new Set([...Object.keys(mCurBy), ...Object.keys(mPrevBy)])].map(c => ({ c, d: (mCurBy[c] || 0) - (mPrevBy[c] || 0) })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
+          const topSub = (mTop && mTop.d !== 0) ? `<small>주요 변화: ${ICON[mTop.c] || ''} ${esc(mTop.c)} (${mTop.d > 0 ? '+' : '-'}${won(Math.abs(mTop.d))})</small>` : '';
+          return `<div class="mem-comp-row">
+            <div><b>${esc(m.emoji || '👤')} ${esc(m.displayName)}</b>${topSub}</div>
+            <div style="text-align:right;white-space:nowrap"><b class="${md <= 0 ? 'inc' : 'exp'}">${md === 0 ? '변동 없음' : `${won(Math.abs(md))} ${md < 0 ? '덜 사용 👍' : '더 사용 ⚠️'}`}</b><small>지난달 ${won(mp)} → ${won(mc)}</small></div>
+          </div>`;
+        }).join('');
+      }
       h += `<div class="box"><h3>📊 지난달 이맘때와 비교</h3>
-        <div class="tip ${diff <= 0 ? 'good' : ''}">지난달 같은 기간(${won(prevSum)})보다 <b>${won(Math.abs(diff))}</b> ${diff <= 0 ? '덜 쓰고 있어요 👍' : '더 쓰고 있어요 ⚠️'}</div>
+        <div class="tip ${diff <= 0 ? 'good' : ''}">${whoLabel}지난달 같은 기간(${won(prevSum)})보다 <b>${won(Math.abs(diff))}</b> ${diff <= 0 ? '덜 쓰고 있어요 👍' : '더 쓰고 있어요 ⚠️'}</div>
         ${top && top.d !== 0 ? `<p class="muted" style="margin:6px 0 0">가장 큰 변화: <b>${ICON[top.c] || ''} ${esc(top.c)}</b> (${top.d > 0 ? '+' : '-'}${won(Math.abs(top.d))})</p>` : ''}
+        ${memCompHtml}
       </div>`;
     }
 
-    // 🔍 돈 새는 구멍 · 소비 습관 자동 진단 리포트
-    const insights = [];
-    const impTxs = txs.filter(t => t.mood === 'impulse');
-    if (impTxs.length) {
-      const impSum = impTxs.reduce((a, t) => a + effectiveAmount(t), 0);
-      insights.push(`😅 <b>아까웠던(충동) 소비 ${impTxs.length}건 · ${won(impSum)}</b> — 다음 달엔 이만큼 바로 아낄 수 있어요!`);
-    }
-    const leakTxs = txs.filter(t => /카페|커피|스타벅스|메가커피|컴포즈|빽다방|투썸|이디야|배달|배민|요기요|쿠팡이츠|편의점|gs25|cu|세븐일레븐/i.test(t.memo || ''));
-    if (leakTxs.length >= 2) {
-      const leakSum = leakTxs.reduce((a, t) => a + effectiveAmount(t), 0);
-      const saveYr = Math.round((leakSum / leakTxs.length) * 4 * 12);
-      insights.push(`☕ 카페·배달·편의점에 <b>${leakTxs.length}회 / ${won(leakSum)}</b> 썼어요 — 주 1회만 줄여도 연 <b>${won(saveYr)}</b> 절약!`);
-    }
-    const wknd = { s: 0, d: new Set() }, wkdy = { s: 0, d: new Set() };
-    txs.filter(t => !t.recurringId).forEach(t => {
-      const dw = new Date(t.date + 'T00:00:00').getDay();
-      const target = (dw === 0 || dw === 6) ? wknd : wkdy;
-      target.s += effectiveAmount(t); target.d.add(t.date);
-    });
-    if (wknd.d.size && wkdy.d.size) {
-      const wAvg = wknd.s / wknd.d.size, dAvg = wkdy.s / wkdy.d.size;
-      if (wAvg > dAvg * 1.4) insights.push(`📅 주말 하루 평균 지출(${won(wAvg)})이 평일(${won(dAvg)})보다 <b>${(wAvg / Math.max(1, dAvg)).toFixed(1)}배</b> 많아요`);
-    }
-    const recSum = txs.filter(t => t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
-    if (recSum > 0 && total > 0) {
-      insights.push(`🔁 고정비가 이번 달 지출의 <b>${Math.round(recSum / total * 100)}%</b> (${won(recSum)})를 차지해요`);
+    // 🔍 돈 새는 구멍 · 소비 습관 자동 진단 리포트 (전체 모드 시 구성원 이름별 리포트 표시)
+    let insights = [];
+    if (isFamilyAll) {
+      fMems.forEach(m => {
+        const mList = txs.filter(t => t.memberId === m.userId);
+        const badge = `<span class="badge" style="margin-left:0;margin-right:6px">${esc(m.emoji || '👤')} ${esc(m.displayName)}</span>`;
+        insights = insights.concat(buildInsightsFor(mList, badge));
+      });
+      if (!insights.length) insights = buildInsightsFor(txs, '<span class="badge" style="margin-left:0;margin-right:6px">👨‍👩‍👧 전체</span>');
+    } else {
+      const badge = activeMemberObj ? `<span class="badge" style="margin-left:0;margin-right:6px">${esc(activeMemberObj.emoji || '👤')} ${esc(activeMemberObj.displayName)}</span>` : '';
+      insights = buildInsightsFor(txs, badge);
     }
     if (insights.length) {
       h += `<div class="box"><h3>🔍 소비 습관 · 돈 새는 구멍 리포트</h3>${insights.map(x => `<div class="tip">${x}</div>`).join('')}</div>`;
     }
 
-    // 🎯 저축 목표 (위시리스트 / 비상금 게이지)
+    // 🎯 저축 목표 (개인 전용)
     const periodInc = periodTxs(cur).filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
     const surplus = Math.max(0, periodInc - total);
     h += `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -668,17 +743,65 @@
     }
     h += '</div>';
 
+    // 📊 카테고리별 지출 (가족 연동 시 카드 내부에서 본인 / 가족 / 전체 탭 즉시 전환 + 전체 시 이름별 분해)
+    if (fMems.length >= 2) {
+      if (!catMemberFilter || (catMemberFilter !== 'all' && !fMems.some(m => m.userId === catMemberFilter))) catMemberFilter = activeMf;
+    } else {
+      catMemberFilter = 'all';
+    }
+    const catTxs = periodTxs(cur, fMems.length >= 2 ? catMemberFilter : 'all').filter(t => t.type === 'expense');
+    const catTotal = catTxs.reduce((a, t) => a + effectiveAmount(t), 0);
+    const catBy = {};
+    const catByMem = {}; // cat -> { userId: amount }
+    catTxs.forEach(t => {
+      const a = effectiveAmount(t);
+      catBy[t.category] = (catBy[t.category] || 0) + a;
+      if (t.memberId) {
+        catByMem[t.category] ||= {};
+        catByMem[t.category][t.memberId] = (catByMem[t.category][t.memberId] || 0) + a;
+      }
+    });
+    const arr = Object.entries(catBy).sort((a, b) => b[1] - a[1]);
+    const myId = S.family && S.family.me ? S.family.me.userId : null;
+    const catMemTabsHtml = fMems.length >= 2
+      ? `<div class="chips" id="catMemSeg" style="margin:0 0 12px">
+          ${fMems.map(m => `<button type="button" class="chip ${catMemberFilter === m.userId ? 'on' : ''}" data-cm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)}${m.userId === myId ? ' (나)' : ''}</button>`).join('')}
+          <button type="button" class="chip ${catMemberFilter === 'all' ? 'on' : ''}" data-cm="all">👨‍👩‍👧 전체</button>
+        </div>` : '';
+
     const ct = S.settings.chartType === 'bar' ? 'bar' : 'donut';
-    h += `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">카테고리별 지출</h3>
-      <div class="seg mini" id="chartSeg"><button data-ct="donut" class="${ct === 'donut' ? 'on i' : ''}">원형</button><button data-ct="bar" class="${ct === 'bar' ? 'on i' : ''}">막대</button></div></div>`;
+    h += `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><h3 style="margin:0">카테고리별 지출</h3>
+      <div class="seg mini" id="chartSeg"><button data-ct="donut" class="${ct === 'donut' ? 'on i' : ''}">원형</button><button data-ct="bar" class="${ct === 'bar' ? 'on i' : ''}">막대</button></div></div>
+      ${catMemTabsHtml}`;
     if (!arr.length) h += '<div class="empty">지출이 없어요</div>';
-    else if (ct === 'bar') h += arr.map(([k, v]) => `<div class="row"><span class="l">${ICON[k] || ''} ${k}</span><div class="bar"><i style="width:${v / arr[0][1] * 100}%"></i></div><span class="r">${won(v)}<br><small class="muted">${Math.round(v / total * 100)}%</small></span></div>`).join('');
-    else h += donut(arr, total);
+    else if (ct === 'bar') {
+      h += arr.map(([k, v]) => {
+        let subMem = '';
+        if (fMems.length >= 2 && catMemberFilter === 'all' && catByMem[k]) {
+          const parts = fMems.filter(m => catByMem[k][m.userId] > 0)
+            .map(m => `<span>${esc(m.emoji || '👤')} ${esc(m.displayName)} <b>${won(catByMem[k][m.userId])}</b></span>`).join('');
+          if (parts) subMem = `<div class="mem-break">${parts}</div>`;
+        }
+        return `<div style="margin-bottom:8px"><div class="row" style="margin:0"><span class="l">${ICON[k] || ''} ${k}</span><div class="bar"><i style="width:${v / arr[0][1] * 100}%"></i></div><span class="r">${won(v)}<br><small class="muted">${Math.round(v / catTotal * 100)}%</small></span></div>${subMem}</div>`;
+      }).join('');
+    } else {
+      h += donut(arr, catTotal);
+      if (fMems.length >= 2 && catMemberFilter === 'all') {
+        const memCatLines = arr.slice(0, 5).map(([k]) => {
+          if (!catByMem[k]) return '';
+          const parts = fMems.filter(m => catByMem[k][m.userId] > 0)
+            .map(m => `<span>${esc(m.emoji || '👤')} ${esc(m.displayName)} <b>${won(catByMem[k][m.userId])}</b></span>`).join('');
+          return parts ? `<div class="mem-break" style="align-items:center"><b style="font-size:12px;color:var(--txt)">${ICON[k] || ''} ${esc(k)}</b>${parts}</div>` : '';
+        }).join('');
+        if (memCatLines) h += `<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">${memCatLines}</div>`;
+      }
+    }
     h += '</div>';
     // 최근 6개월 추이
     const months = []; for (let i = 5; i >= 0; i--) { const d = new Date(cur); d.setMonth(d.getMonth() - i); months.push(mKey(d)); }
     const vals = months.map(k => monthTxs(k).filter(t => t.type === 'expense').reduce((a, t) => a + effectiveAmount(t), 0)); const mx = Math.max(...vals, 1);
-    h += `<div class="box"><h3>최근 6개월 지출</h3>${months.map((k, i) => `<div class="row"><span class="l">${k.slice(2)}</span><div class="bar"><i style="width:${vals[i] / mx * 100}%"></i></div><span class="r">${won(vals[i])}</span></div>`).join('')}</div>`;
+    const trendTitle = activeMemberObj ? `최근 6개월 지출 (${esc(activeMemberObj.emoji || '👤')} ${esc(activeMemberObj.displayName)})` : (isFamilyAll ? '최근 6개월 지출 (👨‍👩‍👧 전체)' : '최근 6개월 지출');
+    h += `<div class="box"><h3>${trendTitle}</h3>${months.map((k, i) => `<div class="row"><span class="l">${k.slice(2)}</span><div class="bar"><i style="width:${vals[i] / mx * 100}%"></i></div><span class="r">${won(vals[i])}</span></div>`).join('')}</div>`;
     el.innerHTML = h;
     $('#editCatBud').onclick = openCatBudgetsModal;
     $('#addGoalBtn').onclick = () => openGoalForm();
@@ -686,9 +809,17 @@
       const g = (S.goals || []).find(item => item.id === x.dataset.goal);
       if (g) openGoalForm(g);
     });
+    if ($('#catMemSeg')) {
+      $('#catMemSeg').onclick = e => {
+        const b = e.target.closest('[data-cm]'); if (!b) return;
+        haptic(8);
+        catMemberFilter = b.dataset.cm;
+        renderStats();
+      };
+    }
     $('#chartSeg').onclick = e => { const b = e.target.closest('[data-ct]'); if (!b) return; S.settings.chartType = b.dataset.ct; save(); renderStats(); };
     el.querySelectorAll('.lg').forEach(x => x.onmouseenter = x.onclick = () => {
-      const k = x.dataset.k; const v = by[k];
+      const k = x.dataset.k; const v = catBy[k];
       el.querySelector('#dcLabel').textContent = k; el.querySelector('#dcVal').textContent = won(v);
       el.querySelectorAll('.seg-arc').forEach(a => a.classList.toggle('dim', a.dataset.k !== k));
     });
