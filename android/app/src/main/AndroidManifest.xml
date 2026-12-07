@@ -30,13 +30,15 @@
         <activity
             android:name=".WidgetVoiceActivity"
             android:theme="@style/Theme.Malkok.Translucent"
+            android:taskAffinity=""
+            android:noHistory="true"
             android:excludeFromRecents="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleInstance"
             android:exported="false" />
 
         <receiver
             android:name=".MalkokWidgetProvider"
-            android:label="말콕 빠른 기록 (4×1)"
+            android:label="말콕 빠른 기록 (3×1)"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
