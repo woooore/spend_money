@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1208.1';
+  const APP_VERSION = 'v1208.2';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -140,6 +140,7 @@
   let query = '';
   let memberFilter = null; // 가족 연동 시 기본 본인(me.userId), 'all' 또는 특정 구성원 userId
   let catMemberFilter = null; // 통계 > 카테고리별 지출 카드 내 미니 탭 ('all' 또는 userId)
+  let statsRange = { enabled: false, start: '', end: '' }; // 통계 탭 사용자 지정 기간 조회
 
   function load() {
     try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) {}
@@ -628,26 +629,92 @@
     const pr = periodRange(cur);
     const prevDate = new Date(cur.getFullYear(), cur.getMonth() - 1, 1);
     const prevPr = periodRange(prevDate);
-    const txs = periodTxs(cur).filter(t => t.type === 'expense');
+    const todayS = Parser.ymd(nowKST());
+
+    // 기간 지정 모드 유효성 정리
+    const customOn = !!statsRange.enabled;
+    if (customOn) {
+      if (!statsRange.start) statsRange.start = pr.start;
+      if (!statsRange.end) statsRange.end = todayS < pr.end && todayS >= pr.start ? todayS : pr.end;
+      if (statsRange.start > statsRange.end) {
+        const tmp = statsRange.start; statsRange.start = statsRange.end; statsRange.end = tmp;
+      }
+    }
+    const rangeTxs = (s, e, mfOverride) => {
+      const mf = mfOverride !== undefined ? mfOverride : activeMf;
+      return S.txs.filter(t => t.date >= s && t.date <= e && (mf === 'all' || t.memberId === mf));
+    };
+    const getStatsAllTxs = mfOverride => customOn ? rangeTxs(statsRange.start, statsRange.end, mfOverride) : periodTxs(cur, mfOverride);
+
+    const allInScope = getStatsAllTxs();
+    const txs = allInScope.filter(t => t.type === 'expense');
+    const periodInc = allInScope.filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
     const total = txs.reduce((a, t) => a + effectiveAmount(t), 0);
     const by = {}; txs.forEach(t => by[t.category] = (by[t.category] || 0) + effectiveAmount(t));
     const bud = +S.settings.budget || 0;
     let h = '';
-    if (bud) {
+
+    // 📆 통계 기간 선택 바 (기본: 현재 월별 · 클릭 시 원하는 날짜 구간 조회)
+    if (!customOn) {
+      h += `<div class="box" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span style="font-size:13px;color:var(--sub)">📅 월별 조회 <b style="color:var(--txt)">${pr.label}</b></span>
+        <button type="button" class="chip" id="stRangeToggle" style="font-weight:600">📆 기간 지정</button>
+      </div>`;
+    } else {
+      const daysCnt = Math.max(1, Math.round((new Date(statsRange.end + 'T00:00:00') - new Date(statsRange.start + 'T00:00:00')) / 864e5) + 1);
+      const avgDay = Math.round(total / daysCnt);
+      h += `<div class="box" style="padding:12px 14px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <span style="font-size:13.5px;font-weight:700">📆 기간별 통계 <span class="badge">${daysCnt}일간</span></span>
+          <button type="button" class="chip" id="stRangeReset">월별로 돌아가기</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <input type="date" id="stStart" value="${esc(statsRange.start)}" style="flex:1;padding:8px;font-size:13px">
+          <span class="muted">~</span>
+          <input type="date" id="stEnd" value="${esc(statsRange.end)}" style="flex:1;padding:8px;font-size:13px">
+        </div>
+        <div class="chips" id="stPresets" style="margin-top:8px">
+          <button type="button" class="chip" data-pr="7">최근 7일</button>
+          <button type="button" class="chip" data-pr="14">최근 14일</button>
+          <button type="button" class="chip" data-pr="30">최근 30일</button>
+          <button type="button" class="chip" data-pr="prevM">지난달 전체</button>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line);text-align:center;font-size:12px">
+          <div><small class="muted" style="display:block">기간 수입</small><b class="inc">+${won(periodInc)}</b></div>
+          <div><small class="muted" style="display:block">기간 지출</small><b class="exp">-${won(total)}</b></div>
+          <div><small class="muted" style="display:block">하루 평균</small><b>${won(avgDay)}</b></div>
+        </div>
+      </div>`;
+    }
+
+    if (!customOn && bud) {
       const p = Math.min(100, total / bud * 100);
       h += `<div class="box"><h3>이번 달 예산</h3><div class="bar ${total > bud ? 'over' : ''}"><i style="width:${p}%"></i></div>
       <p class="muted">${won(total)} / ${won(bud)} (${Math.round(total / bud * 100)}%) · ${total > bud ? '<b class="exp">' + won(total - bud) + ' 초과</b>' : '남은 예산 ' + won(bud - total)}</p></div>`;
     }
 
-    // 지난달 이맘때 대비 지출 비교 (전체 모드 시 구성원별 이름+증감 함께 표시)
-    const todayS = Parser.ymd(nowKST());
-    const cutoff = (todayS >= pr.start && todayS <= pr.end) ? todayS : pr.end;
-    const elapsedDays = Math.max(0, Math.round((new Date(cutoff + 'T00:00:00') - new Date(pr.start + 'T00:00:00')) / 864e5));
-    const prevCutDt = new Date(prevPr.start + 'T00:00:00');
-    prevCutDt.setDate(prevCutDt.getDate() + elapsedDays);
-    const prevCutoff = Parser.ymd(prevCutDt) > prevPr.end ? prevPr.end : Parser.ymd(prevCutDt);
-    const curSoFar = txs.filter(t => t.date <= cutoff);
-    const prevSoFar = periodTxs(prevDate).filter(t => t.type === 'expense' && t.date <= prevCutoff);
+    // 지난달 이맘때 대비 (또는 기간 지정 시 직전 동일 기간 대비) 지출 비교
+    let curSoFar, prevSoFar, compTitle, compBaseLabel;
+    if (customOn) {
+      const daysCnt = Math.max(1, Math.round((new Date(statsRange.end + 'T00:00:00') - new Date(statsRange.start + 'T00:00:00')) / 864e5) + 1);
+      const pEndDt = new Date(statsRange.start + 'T00:00:00'); pEndDt.setDate(pEndDt.getDate() - 1);
+      const pStartDt = new Date(pEndDt); pStartDt.setDate(pStartDt.getDate() - (daysCnt - 1));
+      const pS = Parser.ymd(pStartDt), pE = Parser.ymd(pEndDt);
+      curSoFar = txs;
+      prevSoFar = rangeTxs(pS, pE).filter(t => t.type === 'expense');
+      compTitle = `📊 직전 ${daysCnt}일(${pS.slice(5)}~${pE.slice(5)})과 비교`;
+      compBaseLabel = `직전 ${daysCnt}일`;
+    } else {
+      const cutoff = (todayS >= pr.start && todayS <= pr.end) ? todayS : pr.end;
+      const elapsedDays = Math.max(0, Math.round((new Date(cutoff + 'T00:00:00') - new Date(pr.start + 'T00:00:00')) / 864e5));
+      const prevCutDt = new Date(prevPr.start + 'T00:00:00');
+      prevCutDt.setDate(prevCutDt.getDate() + elapsedDays);
+      const prevCutoff = Parser.ymd(prevCutDt) > prevPr.end ? prevPr.end : Parser.ymd(prevCutDt);
+      curSoFar = txs.filter(t => t.date <= cutoff);
+      prevSoFar = periodTxs(prevDate).filter(t => t.type === 'expense' && t.date <= prevCutoff);
+      compTitle = '📊 지난달 이맘때와 비교';
+      compBaseLabel = '지난달 같은 기간';
+    }
     const curSum = curSoFar.reduce((a, t) => a + effectiveAmount(t), 0);
     const prevSum = prevSoFar.reduce((a, t) => a + effectiveAmount(t), 0);
     if (curSum > 0 || prevSum > 0) {
@@ -671,12 +738,12 @@
           const topSub = (mTop && mTop.d !== 0) ? `<small>주요 변화: ${ICON[mTop.c] || ''} ${esc(mTop.c)} (${mTop.d > 0 ? '+' : '-'}${won(Math.abs(mTop.d))})</small>` : '';
           return `<div class="mem-comp-row">
             <div><b>${esc(m.emoji || '👤')} ${esc(m.displayName)}</b>${topSub}</div>
-            <div style="text-align:right;white-space:nowrap"><b class="${md <= 0 ? 'inc' : 'exp'}">${md === 0 ? '변동 없음' : `${won(Math.abs(md))} ${md < 0 ? '덜 사용 👍' : '더 사용 ⚠️'}`}</b><small>지난달 ${won(mp)} → ${won(mc)}</small></div>
+            <div style="text-align:right;white-space:nowrap"><b class="${md <= 0 ? 'inc' : 'exp'}">${md === 0 ? '변동 없음' : `${won(Math.abs(md))} ${md < 0 ? '덜 사용 👍' : '더 사용 ⚠️'}`}</b><small>${won(mp)} → ${won(mc)}</small></div>
           </div>`;
         }).join('');
       }
-      h += `<div class="box"><h3>📊 지난달 이맘때와 비교</h3>
-        <div class="tip ${diff <= 0 ? 'good' : ''}">${whoLabel}지난달 같은 기간(${won(prevSum)})보다 <b>${won(Math.abs(diff))}</b> ${diff <= 0 ? '덜 쓰고 있어요 👍' : '더 쓰고 있어요 ⚠️'}</div>
+      h += `<div class="box"><h3>${compTitle}</h3>
+        <div class="tip ${diff <= 0 ? 'good' : ''}">${whoLabel}${compBaseLabel}(${won(prevSum)})보다 <b>${won(Math.abs(diff))}</b> ${diff <= 0 ? '덜 쓰고 있어요 👍' : '더 쓰고 있어요 ⚠️'}</div>
         ${top && top.d !== 0 ? `<p class="muted" style="margin:6px 0 0">가장 큰 변화: <b>${ICON[top.c] || ''} ${esc(top.c)}</b> (${top.d > 0 ? '+' : '-'}${won(Math.abs(top.d))})</p>` : ''}
         ${memCompHtml}
       </div>`;
@@ -700,7 +767,6 @@
     }
 
     // 🎯 저축 목표 (개인 전용)
-    const periodInc = periodTxs(cur).filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
     const surplus = Math.max(0, periodInc - total);
     h += `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
       <h3 style="margin:0">🏦 저축 목표</h3><button type="button" class="chip" id="addGoalBtn">+ 목표 추가</button></div>`;
@@ -749,7 +815,7 @@
     } else {
       catMemberFilter = 'all';
     }
-    const catTxs = periodTxs(cur, fMems.length >= 2 ? catMemberFilter : 'all').filter(t => t.type === 'expense');
+    const catTxs = getStatsAllTxs(fMems.length >= 2 ? catMemberFilter : 'all').filter(t => t.type === 'expense');
     const catTotal = catTxs.reduce((a, t) => a + effectiveAmount(t), 0);
     const catBy = {};
     const catByMem = {}; // cat -> { userId: amount }
@@ -797,12 +863,52 @@
       }
     }
     h += '</div>';
+    // 기간 지정 모드 시 기간 내 주요 지출 TOP 5 표시
+    if (customOn && txs.length) {
+      const top5 = [...txs].sort((a, b) => effectiveAmount(b) - effectiveAmount(a)).slice(0, 5);
+      h += `<div class="box" id="stTop5Box"><h3>🧾 기간 내 주요 지출 TOP ${top5.length}</h3>${top5.map(txRow).join('')}</div>`;
+    }
     // 최근 6개월 추이
     const months = []; for (let i = 5; i >= 0; i--) { const d = new Date(cur); d.setMonth(d.getMonth() - i); months.push(mKey(d)); }
     const vals = months.map(k => monthTxs(k).filter(t => t.type === 'expense').reduce((a, t) => a + effectiveAmount(t), 0)); const mx = Math.max(...vals, 1);
     const trendTitle = activeMemberObj ? `최근 6개월 지출 (${esc(activeMemberObj.emoji || '👤')} ${esc(activeMemberObj.displayName)})` : (isFamilyAll ? '최근 6개월 지출 (👨‍👩‍👧 전체)' : '최근 6개월 지출');
     h += `<div class="box"><h3>${trendTitle}</h3>${months.map((k, i) => `<div class="row"><span class="l">${k.slice(2)}</span><div class="bar"><i style="width:${vals[i] / mx * 100}%"></i></div><span class="r">${won(vals[i])}</span></div>`).join('')}</div>`;
     el.innerHTML = h;
+    if ($('#stRangeToggle')) {
+      $('#stRangeToggle').onclick = () => {
+        haptic(8);
+        statsRange.enabled = true;
+        if (!statsRange.start) statsRange.start = pr.start;
+        if (!statsRange.end) statsRange.end = (todayS >= pr.start && todayS <= pr.end) ? todayS : pr.end;
+        renderStats();
+      };
+    }
+    if ($('#stRangeReset')) {
+      $('#stRangeReset').onclick = () => { haptic(8); statsRange.enabled = false; renderStats(); };
+    }
+    if ($('#stStart')) {
+      $('#stStart').onchange = e => { if (e.target.value) { statsRange.start = e.target.value; renderStats(); } };
+    }
+    if ($('#stEnd')) {
+      $('#stEnd').onchange = e => { if (e.target.value) { statsRange.end = e.target.value; renderStats(); } };
+    }
+    if ($('#stPresets')) {
+      $('#stPresets').onclick = e => {
+        const b = e.target.closest('[data-pr]'); if (!b) return;
+        haptic(8);
+        const k = b.dataset.pr;
+        if (k === 'prevM') {
+          statsRange.start = prevPr.start; statsRange.end = prevPr.end;
+        } else {
+          const days = +k;
+          const endDt = nowKST();
+          const startDt = new Date(endDt); startDt.setDate(startDt.getDate() - (days - 1));
+          statsRange.start = Parser.ymd(startDt); statsRange.end = Parser.ymd(endDt);
+        }
+        renderStats();
+      };
+    }
+    if ($('#stTop5Box')) bindTx($('#stTop5Box'));
     $('#editCatBud').onclick = openCatBudgetsModal;
     $('#addGoalBtn').onclick = () => openGoalForm();
     el.querySelectorAll('[data-goal]').forEach(x => x.onclick = () => {
