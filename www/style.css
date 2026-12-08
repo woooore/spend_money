@@ -104,16 +104,12 @@ main input,main textarea,main select{user-select:text}
 @keyframes hdrPrev{from{opacity:.35;transform:translateX(-12px)}to{opacity:1;transform:translateX(0)}}
 @media (prefers-reduced-motion:reduce){
   .curl-stage{display:none!important}
-  .hdr-flip-next,.hdr-flip-prev,body::before,#summary::after,#micBtn::after,.bar i::after,.tab.active .box,#familyBar .chip.on{animation:none!important}
+  .hdr-flip-next,.hdr-flip-prev,body::before,#summary::after,#micBtn::after,.bar i::after,#familyBar .chip.on{animation:none!important}
 }
 .box{position:relative;overflow:hidden;background:var(--glass-strong);backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%);
   border:1px solid var(--glass-border);border-radius:var(--r-l);padding:var(--s4);margin-bottom:var(--s3);box-shadow:var(--shadow);
   transition:box-shadow .22s ease,border-color .22s ease}
-.tab.active .box{animation:cardGlowIn .3s cubic-bezier(.22,1,.36,1) both}
-.tab.active .box:nth-child(2){animation-delay:.04s}
-.tab.active .box:nth-child(3){animation-delay:.08s}
-.tab.active .box:nth-child(4){animation-delay:.12s}
-@keyframes cardGlowIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.slide-layer{position:absolute;top:0;left:0;right:0;padding:0 var(--s4) var(--s4);background:transparent;will-change:transform}
 /* 가족 구성원 선택 칩 은은한 글로우 */
 #familyBar .chip{transition:transform .16s cubic-bezier(.22,1,.36,1),box-shadow .22s ease,background-color .2s ease}
 #familyBar .chip.on{box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent),0 4px 16px color-mix(in srgb,var(--accent) 30%,transparent);

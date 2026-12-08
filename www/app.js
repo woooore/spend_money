@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1207.6';
+  const APP_VERSION = 'v1208.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -3004,6 +3004,12 @@
 
   // q: 0(윗장 완전히 덮임) ~ 1(윗장이 우하단부터 대각선으로 완전히 말려 넘어감)
   function renderCurlFrame(stageObj, q, dir, progress) {
+    if (stageObj.kind === 'slide') {
+      const p = Math.max(0, Math.min(1, progress));
+      stageObj.oldLayer.style.transform = `translate3d(${-dir * p * 100}%,0,0)`;
+      stageObj.newLayer.style.transform = `translate3d(${dir * (1 - p) * 100}%,0,0)`;
+      return;
+    }
     const cq = Math.max(0, Math.min(1, q));
     const t = 100 - cq * 108; // 상단 접힘선 X%
     const b = 100 - cq * 142; // 하단 접힘선 X% (아래쪽 모서리가 먼저 대각선으로 들림)
@@ -3023,7 +3029,7 @@
     stageObj.shadow.style.opacity = String(wave * 0.9);
   }
 
-  function createCurlStage(oldHtml, newHtml, dir) {
+  function createCurlStage(oldHtml, newHtml, dir, kind = 'curl') {
     const mainEl = $('main');
     const act = $('.tab.active');
     if (!mainEl || !act) return null;
@@ -3033,6 +3039,20 @@
     const stage = document.createElement('div');
     stage.className = 'curl-stage';
     stage.style.minHeight = h + 'px';
+
+    if (kind === 'slide') {
+      stage.style.background = 'transparent';
+      const oldLayer = document.createElement('div');
+      oldLayer.className = 'slide-layer';
+      oldLayer.innerHTML = oldHtml;
+      const newLayer = document.createElement('div');
+      newLayer.className = 'slide-layer';
+      newLayer.innerHTML = newHtml;
+      newLayer.style.transform = `translate3d(${dir * 100}%,0,0)`;
+      stage.append(oldLayer, newLayer);
+      mainEl.appendChild(stage);
+      return { kind: 'slide', stage, oldLayer, newLayer };
+    }
 
     const bottom = document.createElement('div');
     bottom.className = 'curl-layer curl-bottom';
@@ -3050,7 +3070,7 @@
 
     stage.append(bottom, shadow, top, flap);
     mainEl.appendChild(stage);
-    return { stage, bottom, top, flap, shadow };
+    return { kind: 'curl', stage, bottom, top, flap, shadow };
   }
 
   function animateCurlProgress(stageObj, dir, fromP, toP, durationMs, onDone) {
@@ -3072,7 +3092,7 @@
     curlAnimId = requestAnimationFrame(step);
   }
 
-  function runWithPageTurn(dir, mutateAndRender, flipHeader = false) {
+  function runWithPageTurn(dir, mutateAndRender, flipHeader = false, kind = 'curl') {
     const mainEl = $('main');
     const oldTab = $('.tab.active');
     if (!mainEl || !oldTab || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -3084,14 +3104,14 @@
     mutateAndRender();
     const newTab = $('.tab.active');
     const newHtml = newTab ? newTab.innerHTML : '';
-    const stageObj = createCurlStage(oldHtml, newHtml, dir);
+    const stageObj = createCurlStage(oldHtml, newHtml, dir, kind);
     if (!stageObj) return;
 
     if (flipHeader) {
       const mt = $('#monthTitle');
       if (mt) { void mt.offsetWidth; mt.classList.add(dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
     }
-    animateCurlProgress(stageObj, dir, 0, 1, 380, destroyCurlStage);
+    animateCurlProgress(stageObj, dir, 0, 1, kind === 'slide' ? 240 : 380, destroyCurlStage);
   }
 
   function shiftMonth(delta) {
@@ -3099,7 +3119,7 @@
     runWithPageTurn(delta, () => {
       cur.setMonth(cur.getMonth() + delta);
       render();
-    }, true);
+    }, true, 'curl');
   }
 
   function switchTab(nextTab) {
@@ -3111,7 +3131,7 @@
     runWithPageTurn(dir, () => {
       tab = nextTab;
       render();
-    }, false);
+    }, false, 'slide');
   }
 
   // 휴대폰 터치 + PC 마우스 실시간 드래그 슬라이드 (중간에서 멈추면 반투명 대각선 컬 유지!)
@@ -3168,7 +3188,7 @@
         }
         render();
         const newTab = $('.tab.active');
-        state.stageObj = createCurlStage(state.oldHtml, newTab ? newTab.innerHTML : '', dir);
+        state.stageObj = createCurlStage(state.oldHtml, newTab ? newTab.innerHTML : '', dir, state.mode === 'month' ? 'curl' : 'slide');
       }
 
       if (state.dragging && state.stageObj) {
