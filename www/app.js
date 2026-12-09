@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1209.2';
+  const APP_VERSION = 'v1209.3';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -314,15 +314,19 @@
       if (r.startMonth && ym < r.startMonth) continue;
       const skipKey = r.id + ':' + ym;
       if ((S.recurringSkips || []).includes(skipKey)) continue;
-      if (S.txs.some(t => t.recurringId === r.id && t.recurringMonth === ym)) continue;
+      const existing = S.txs.find(t => t.recurringId === r.id && t.recurringMonth === ym);
+      if (existing) {
+        if (!existing.memberId && getDefaultMember()) { stampMember(existing); changed = true; }
+        continue;
+      }
       const day = Math.min(lastDay, resolveRecurringDay(r));
       const date = `${ym}-${String(day).padStart(2, '0')}`;
-      S.txs.push({
+      S.txs.push(stampMember({
         id: uid(), type: r.type || 'expense', amount: r.amount, date,
         category: r.category, memo: r.memo, cardId: r.cardId || null,
         payment: r.cardId ? 'card' : (r.payment || 'none'),
         recurringId: r.id, recurringMonth: ym
-      });
+      }));
       changed = true;
     }
     return changed;
@@ -423,7 +427,7 @@
     document.querySelectorAll('.tab').forEach(e => e.classList.toggle('active', e.id === 'tab-' + tab));
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
     if (typeof syncNavPill === 'function') syncNavPill(false);
-    ({ calendar: renderCalendar, list: renderList, stats: renderStats, cards: renderCards, settings: renderSettings, admin: renderAdmin })[tab]();
+    ({ calendar: renderCalendar, list: renderList, stats: renderStats, manage: renderManage, settings: renderSettings, admin: renderAdmin })[tab]();
   }
 
   function txRow(t) {
@@ -947,26 +951,54 @@
       <div class="legend">${legend}</div></div>`;
   }
 
-  function renderCards() {
-    const el = $('#tab-cards');
-    const st = cardStats(curKey(), prevKey());
-    let h = '<div class="box"><h3>💳 내 카드</h3>';
-    if (!S.cards.length) h += '<div class="empty">카드를 등록해 결제일과 이번 달 결제 예정액을 관리하세요</div>';
-    S.cards.forEach(c => {
-      const s = st[c.id];
-      const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제 예정` : '이번 달 사용액';
-      const subParts = [];
-      if (s.instSpend) subParts.push(`할부 ${won(s.instSpend)}`);
-      if (s.recSpend) subParts.push(`고정비 ${won(s.recSpend)}`);
-      h += `<div class="tx" data-card="${c.id}"><div class="avatar" style="background:${c.color || '#ffd6e0'}">${c.emoji || (c.kind === 'check' ? '🏧' : '💳')}</div><div class="mid">
-        <div><b>${esc(c.nickname || c.name)}</b>${c.isDefault ? '<span class="badge">⭐ 기본</span>' : ''}<span class="badge">${esc(c.company || '')} ${esc(c.name)}</span><span class="badge">${c.kind === 'check' ? '체크' : '신용'}</span></div>
-        <small>${payDateInfo} <b class="exp">${won(s.spend)}</b>${subParts.length ? ' (' + subParts.join(' · ') + ')' : ''}</small>
-      </div></div>`;
+  function renderManage() {
+    const el = $('#tab-manage');
+    const recTotal = (S.recurring || []).filter(r => r.active !== false && r.type !== 'income').reduce((a, r) => a + (+r.amount || 0), 0);
+    const recListHtml = (S.recurring && S.recurring.length)
+      ? S.recurring.map(r => {
+          const c = cardOf(r.cardId);
+          const pay = c ? `${c.emoji || '💳'}${esc(c.nickname || c.name)}` : (r.payment === 'cash' ? '💵현금' : '');
+          return `<div class="tx" data-rec="${r.id}" style="${r.active === false ? 'opacity:.5' : ''}">
+            <div class="ic">${ICON[r.category] || '🔁'}</div>
+            <div class="mid"><div>${esc(r.memo || r.category)}${r.active === false ? '<span class="badge">일시중지</span>' : ''}</div>
+              <small>${recurringDayLabel(r)}${pay ? ' · ' + pay : ''} · ${esc(r.category)}</small></div>
+            <div class="amt ${r.type === 'income' ? 'inc' : 'exp'}">${r.type === 'income' ? '+' : '-'}${won(r.amount)}</div>
+          </div>`;
+        }).join('')
+      : '<div class="empty">등록된 고정비가 없어요 · 예: "매달 20일 유튜브 프리미엄 14900원"</div>';
+
+    el.innerHTML = `<div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">🔁 매달 고정비 ${recTotal ? `<small class="muted" style="font-weight:500">(월 ${won(recTotal)})</small>` : ''}</h3>
+        <button class="chip" id="addRec">+ 고정비 추가</button></div>
+      <p class="muted" style="margin:0 0 8px">OTT·보험·월세 등 매달 나가는 돈을 등록하면 매월 지정일(또는 카드 결제일)에 달력에 미리 자동 기록돼요.</p>
+      ${recListHtml}</div>
+    <div class="box" id="sBasicBox"><h3>💰 월급 · 예산 · 월 시작일</h3>
+      <label>월급 (음성으로 "월급 들어왔어" 라고 하면 자동 입력돼요)</label><div class="amt-box"><input id="sSalary" type="text" inputmode="numeric" value="${fmtMoney(S.settings.salary)}" placeholder="0"><span class="unit">원</span></div>
+      <label>월 예산</label><div class="amt-box"><input id="sBudget" type="text" inputmode="numeric" value="${fmtMoney(S.settings.budget)}" placeholder="0"><span class="unit">원</span></div>
+      <label>📅 월 시작일 (월급날 기준, 1~28일 · 기본 1일)</label><input id="sStartDay" type="number" inputmode="numeric" min="1" max="28" value="${getStartDay()}">
+      <div class="btns"><button class="btn" id="sSave">저장</button></div></div>
+    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">🏷️ 카테고리 · 자동 분류 단어</h3><button class="chip" id="addCat">+ 새 카테고리</button></div>
+      <p class="muted" style="margin:0 0 8px">카테고리를 눌러 단어를 등록하세요. 예: 교회·헌금·십일조 → ⛪ 헌금</p>
+      <div class="muted" style="margin:8px 0 4px">지출</div><div class="chips">${EXP_CATS.map(catChip).join('')}</div>
+      <div class="muted" style="margin:12px 0 4px">수입</div><div class="chips">${INC_CATS.map(catChip).join('')}</div></div>`;
+
+    $('#addRec').onclick = () => openForm(null, { isRecurring: true, recurringDayMode: S.cards.some(c => c.isDefault && c.payDay) ? 'cardPayDay' : 'custom', recurringDay: 1 });
+    el.querySelectorAll('[data-rec]').forEach(x => x.onclick = () => {
+      const r = (S.recurring || []).find(item => item.id === x.dataset.rec);
+      if (r) openRecurringForm(r);
     });
-    h += '<div class="btns"><button class="btn" id="addCard">+ 카드 추가</button></div></div>';
-    el.innerHTML = h;
-    $('#addCard').onclick = () => openCardForm();
-    el.querySelectorAll('[data-card]').forEach(e => e.onclick = () => openCardForm(cardOf(e.dataset.card)));
+    $('#addCat').onclick = () => openCatForm();
+    el.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => openCatForm(b.dataset.cat));
+    bindMoneyInput($('#sSalary'));
+    bindMoneyInput($('#sBudget'));
+    $('#sSave').onclick = () => {
+      haptic(15);
+      S.settings.salary = moneyVal($('#sSalary'));
+      S.settings.budget = moneyVal($('#sBudget'));
+      S.settings.monthStartDay = Math.min(28, Math.max(1, +$('#sStartDay').value || 1));
+      save(); toast('저장됐어요'); render();
+    };
+    bindEnterFlow($('#sBasicBox'), () => [$('#sSalary'), $('#sBudget'), $('#sStartDay')], () => $('#sSave').click());
   }
 
   let adminCache = null;
@@ -1066,20 +1098,17 @@
 
   function renderSettings() {
     const el = $('#tab-settings');
-    const srv = getServerUrl();
-    const recTotal = (S.recurring || []).filter(r => r.active !== false && r.type !== 'income').reduce((a, r) => a + (+r.amount || 0), 0);
-    const recListHtml = (S.recurring && S.recurring.length)
-      ? S.recurring.map(r => {
-          const c = cardOf(r.cardId);
-          const pay = c ? `${c.emoji || '💳'}${esc(c.nickname || c.name)}` : (r.payment === 'cash' ? '💵현금' : '');
-          return `<div class="tx" data-rec="${r.id}" style="${r.active === false ? 'opacity:.5' : ''}">
-            <div class="ic">${ICON[r.category] || '🔁'}</div>
-            <div class="mid"><div>${esc(r.memo || r.category)}${r.active === false ? '<span class="badge">일시중지</span>' : ''}</div>
-              <small>${recurringDayLabel(r)}${pay ? ' · ' + pay : ''} · ${esc(r.category)}</small></div>
-            <div class="amt ${r.type === 'income' ? 'inc' : 'exp'}">${r.type === 'income' ? '+' : '-'}${won(r.amount)}</div>
-          </div>`;
+    const st = cardStats(curKey(), prevKey());
+    const cardsHtml = S.cards.length
+      ? S.cards.map(c => {
+          const s = st[c.id];
+          const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제` : '이번 달 사용액';
+          return `<div class="tx" data-card="${c.id}"><div class="avatar" style="background:${c.color || '#ffd6e0'}">${c.emoji || (c.kind === 'check' ? '🏧' : '💳')}</div><div class="mid">
+            <div><b>${esc(c.nickname || c.name)}</b>${c.isDefault ? '<span class="badge">⭐ 기본</span>' : ''}<span class="badge">${esc(c.company || '')} ${esc(c.name)}</span><span class="badge">${c.kind === 'check' ? '체크' : '신용'}</span></div>
+            <small>${payDateInfo} · <b class="exp">${won(s.spend)}</b></small>
+          </div></div>`;
         }).join('')
-      : '<div class="empty">등록된 고정비가 없어요 · 예: "매달 보험비 96800원 지출있어"</div>';
+      : '<div class="empty">등록된 카드가 없어요 · 별명을 등록하면 음성으로 "삼성이로 만원"처럼 바로 기록돼요</div>';
 
     const hasNativePayAuto = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
     const payAutoOn = S.settings.payAutoEnabled !== false;
@@ -1095,15 +1124,11 @@
       ${fam ? `<p class="muted" style="margin:0 0 8px"><b>${esc(fam.name)}</b> · 입장코드 <b style="color:var(--accent);letter-spacing:1px">${esc(fam.code)}</b>${fam.isLocal ? ' (로컬 테스트)' : ''}<br>구성원: ${fam.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 지출·수입 내역만 조회 공유 (상대방 내역 수정 불가 · 목표/고정비/설정은 각자 독립)</p>`
             : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 가족의 지출·수입 내역만 서로 볼 수 있게 공유하고, 저축 목표·고정비·카드·설정은 각자 따로 유지해요.</p>'}
       <div class="btns" style="margin-top:6px"><button class="btn ${fam ? 'gray' : ''}" id="openFamily">${fam ? '가족 방 관리 / 구성원 추가' : '가족 방 만들기 · 입장하기'}</button></div></div>
-    <div class="box"><h3>⏰ 매일 가계부 작성 알림</h3>
-      <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 팝업 알림을 보내드려요.</p>
-      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
-        <input type="checkbox" id="sRemOn" style="width:auto" ${remOn ? 'checked' : ''}> 매일 알림 받기
-      </label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
-        ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
-      </div></div>
+    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">💳 내 카드 · 별명 등록</h3>
+        <button class="chip" id="addCard">+ 카드 추가</button></div>
+      <p class="muted" style="margin:0 0 8px">카드 별명과 결제일을 등록해 두면 음성 입력과 결제 알림이 카드를 자동으로 연결해 줘요.</p>
+      ${cardsHtml}</div>
     <div class="box"><h3>🔒 앱 잠금 (PIN · 지문/Face ID)</h3>
       ${S.settings.lock && S.settings.lock.enabled
         ? `<p class="muted" style="margin:0 0 8px">4자리 PIN 잠금이 켜져 있어요. 생체인식 사용 시 지문/얼굴을 먼저 확인하고, 3회 실패하면 PIN 입력으로 전환돼요.</p>
@@ -1133,32 +1158,29 @@
         ${isAdminUser() ? '<button class="btn gray" id="testPayNotif">🧪 결제 알림 테스트</button>' : ''}
       </div>` : ''}
       ${hasNativePayAuto ? '<p id="payAutoStatus" class="muted" style="margin:6px 0 0">권한 상태 확인 중...</p>' : ''}</div>
-    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <h3 style="margin:0">🔁 매달 고정비 ${recTotal ? `<small class="muted" style="font-weight:500">(월 ${won(recTotal)})</small>` : ''}</h3>
-        <button class="chip" id="addRec">+ 고정비 추가</button></div>
-      <p class="muted" style="margin:0 0 8px">OTT·보험·월세 등 매달 나가는 돈을 등록하면 매월 지정일(또는 카드 결제일)에 달력에 미리 자동 기록돼요.</p>
-      ${recListHtml}</div>
+    <div class="box"><h3>⏰ 매일 가계부 작성 알림</h3>
+      <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 팝업 알림을 보내드려요.</p>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sRemOn" style="width:auto" ${remOn ? 'checked' : ''}> 매일 알림 받기
+      </label>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
+        ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
+      </div></div>
     <div class="box"><h3>화면 모드</h3><div class="seg" id="themeSeg">
       <button data-th="auto" class="${!S.settings.theme || S.settings.theme === 'auto' ? 'on i' : ''}">자동</button>
       <button data-th="light" class="${S.settings.theme === 'light' ? 'on i' : ''}">라이트</button>
       <button data-th="dark" class="${S.settings.theme === 'dark' ? 'on i' : ''}">다크</button></div>
       <p class="muted" style="margin:8px 0 0">자동은 휴대폰의 다크/라이트 설정을 따라가요.</p></div>
-    <div class="box" id="sBasicBox"><h3>기본 정보</h3>
-      <label>월급 (음성으로 "월급 들어왔어" 라고 하면 자동 입력돼요)</label><div class="amt-box"><input id="sSalary" type="text" inputmode="numeric" value="${fmtMoney(S.settings.salary)}" placeholder="0"><span class="unit">원</span></div>
-      <label>월 예산</label><div class="amt-box"><input id="sBudget" type="text" inputmode="numeric" value="${fmtMoney(S.settings.budget)}" placeholder="0"><span class="unit">원</span></div>
-      <label>📅 월 시작일 (월급날 기준, 1~28일 · 기본 1일)</label><input id="sStartDay" type="number" inputmode="numeric" min="1" max="28" value="${getStartDay()}">
-      <div class="btns"><button class="btn" id="sSave">저장</button></div></div>
-    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px"><h3 style="margin:0">카테고리 · 자동 분류 단어</h3><button class="chip" id="addCat">+ 새 카테고리</button></div>
-      <p class="muted" style="margin:0 0 8px">카테고리를 눌러 단어를 등록하세요. 예: 교회·헌금·십일조 → ⛪ 헌금</p>
-      <div class="muted" style="margin:8px 0 4px">지출</div><div class="chips">${EXP_CATS.map(catChip).join('')}</div>
-      <div class="muted" style="margin:12px 0 4px">수입</div><div class="chips">${INC_CATS.map(catChip).join('')}</div></div>
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3>
-      <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 보험비로 96800원 지출있어" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
+      <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 20일 유튜브 프리미엄 14900원" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
       <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
+    $('#addCard').onclick = () => openCardForm();
+    el.querySelectorAll('[data-card]').forEach(e => e.onclick = () => openCardForm(cardOf(e.dataset.card)));
     const applyReminderSetting = () => {
       S.settings.reminderEnabled = $('#sRemOn').checked;
       S.settings.reminderTime = $('#sRemTime').value || '21:00';
@@ -1210,24 +1232,7 @@
         if (st) st.textContent = r.enabled ? '✅ 알림 접근 권한이 켜져 있어요 (결제 시 자동 기록)' : '⚠️ [알림 접근 권한 설정]에서 "말콕"을 켜주세요.';
       }).catch(() => {});
     }
-    $('#addRec').onclick = () => openForm(null, { isRecurring: true, recurringDayMode: S.cards.some(c => c.isDefault && c.payDay) ? 'cardPayDay' : 'custom', recurringDay: 1 });
-    el.querySelectorAll('[data-rec]').forEach(x => x.onclick = () => {
-      const r = (S.recurring || []).find(item => item.id === x.dataset.rec);
-      if (r) openRecurringForm(r);
-    });
-    $('#addCat').onclick = () => openCatForm();
-    el.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => openCatForm(b.dataset.cat));
     $('#themeSeg').onclick = e => { const b = e.target.closest('[data-th]'); if (!b) return; S.settings.theme = b.dataset.th; applyTheme(); save(); renderSettings(); };
-    bindMoneyInput($('#sSalary'));
-    bindMoneyInput($('#sBudget'));
-    $('#sSave').onclick = () => {
-      haptic(15);
-      S.settings.salary = moneyVal($('#sSalary'));
-      S.settings.budget = moneyVal($('#sBudget'));
-      S.settings.monthStartDay = Math.min(28, Math.max(1, +$('#sStartDay').value || 1));
-      save(); toast('저장됐어요'); render();
-    };
-    bindEnterFlow($('#sBasicBox'), () => [$('#sSalary'), $('#sBudget'), $('#sStartDay')], () => $('#sSave').click());
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
   }
 
@@ -3142,7 +3147,7 @@
   }
 
   // ---------- 대각선 종이 말림(Page Curl) & 실시간 손가락 슬라이드 전환 ----------
-  const TAB_ORDER = ['calendar', 'list', 'stats', 'cards', 'settings'];
+  const TAB_ORDER = ['calendar', 'list', 'stats', 'manage', 'settings'];
   let curlAnimId = null;
 
   function destroyCurlStage() {
