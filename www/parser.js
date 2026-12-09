@@ -835,6 +835,8 @@
     if (!full) return { ok: false };
 
     const isCancel = /취소/.test(full);
+    const isDeposit = !isCancel && /(?:입금|받았|받으셨|환급|이자지급)(?!계좌)/.test(full) && !/(?:출금|결제|승인)(?!계좌)/.test(full);
+    const isTransferLike = /출금|입금|이체|송금|계좌|은행|뱅크|토스|카카오뱅크|케이뱅크/.test(full);
     const amtM = full.match(/([1-9][0-9,]*)\s*원/);
     const amount = amtM ? parseInt(amtM[1].replace(/,/g, ''), 10) : 0;
     if (!(amount > 0)) return { ok: false };
@@ -843,7 +845,7 @@
     const im = full.match(/(\d{1,2})\s*개월/);
     if (im && +im[1] >= 2 && +im[1] <= 60) installment = +im[1];
 
-    const card = matchCardFromText(full, cards, ctx.defaultCardId);
+    const card = isDeposit ? null : matchCardFromText(full, cards, ctx.defaultCardId);
 
     // 날짜 (알림 내 MM/DD가 있으면 반영, 없으면 오늘)
     let date = ymd(now);
@@ -852,7 +854,7 @@
       date = `${now.getFullYear()}-${String(+dm[1]).padStart(2, '0')}-${String(+dm[2]).padStart(2, '0')}`;
     }
 
-    // 가맹점명 깔끔하게 추출
+    // 가맹점명 / 입출금 상대명 깔끔하게 추출
     let memo = String(body || title || '')
       .replace(/\[[^\]]*\]/g, ' ')
       .replace(/(?:누적|잔액|이용액|한도)\s*[:：]?\s*[0-9,]+\s*원?/g, ' ')
@@ -861,26 +863,31 @@
       .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, ' ')
       .replace(/[+-]?[0-9,]+\s*원/g, ' ')
       .replace(/\d{1,2}\s*개월/g, ' ')
-      .replace(/(?:삼성|신한|현대|국민|KB|롯데|우리|하나|농협|NH|비씨|BC|토스|카카오|네이버)(?:카드|페이|뱅크|SOL페이)?/gi, ' ')
-      .replace(/(?:승인취소|결제취소|결제완료|승인|결제|출금|입금|일시불|할부|체크|신용|본인|가족|Web발신|국외|해외)/g, ' ')
+      .replace(/(?:삼성|신한|현대|국민|KB|롯데|우리|하나|농협|NH|비씨|BC|토스|카카오|네이버|케이)(?:카드|페이|뱅크|은행|SOL페이)?/gi, ' ')
+      .replace(/(?:승인취소|결제취소|결제완료|입금완료|출금완료|이체완료|승인|결제|출금|입금|이체|송금|일시불|할부|체크|신용|본인|가족|Web발신|국외|해외)/g, ' ')
       .replace(/[가-힣]\*[가-힣]님?/g, ' ')
       .replace(/[()|·•]/g, ' ')
       .replace(/\s+/g, ' ').trim();
-    if (!memo) memo = isCancel ? '결제취소' : '카드결제';
+    if (!memo) memo = isCancel ? '결제취소' : (isDeposit ? '계좌입금' : (isTransferLike ? '계좌출금' : '카드결제'));
     if (memo.length > 35) memo = memo.slice(0, 35);
 
-    const category = catFromText(memo + ' ' + full, ctx.keywords);
+    const type = (isCancel || isDeposit) ? 'income' : 'expense';
+    const category = type === 'income'
+      ? (isCancel ? '부수입' : matchCategory(memo + ' ' + full, INCOME_CATEGORIES, '부수입'))
+      : catFromText(memo + ' ' + full, ctx.keywords);
     return {
-      type: isCancel ? 'income' : 'expense',
+      type,
       amount,
       date,
-      category: isCancel ? '부수입' : category,
+      category,
       memo: isCancel ? `[취소] ${memo}` : memo,
-      installment: isCancel ? 1 : installment,
+      installment: type === 'income' ? 1 : installment,
       interestFree: true,
       cardId: card ? card.id : null,
       payment: card ? 'card' : 'none',
       isCancel,
+      isDeposit,
+      isTransferLike,
       ok: true
     };
   }

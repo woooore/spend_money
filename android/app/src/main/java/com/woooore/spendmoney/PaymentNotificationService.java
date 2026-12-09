@@ -33,7 +33,7 @@ public class PaymentNotificationService extends NotificationListenerService {
         "com.samsung.android.messaging", "com.google.android.apps.messaging"
     ));
 
-    private static final Pattern PAY_KEYWORD = Pattern.compile("(승인|결제|출금|이체|일시불|할부|체크카드|신용카드|취소)");
+    private static final Pattern PAY_KEYWORD = Pattern.compile("(승인|결제|출금|입금|이체|송금|받았|일시불|할부|체크카드|신용카드|취소)");
     private static final Pattern WON_PATTERN = Pattern.compile("[0-9,]+\\s*원");
 
     @Override
@@ -58,8 +58,8 @@ public class PaymentNotificationService extends NotificationListenerService {
         // 금액('원')과 결제 관련 키워드가 모두 포함된 알림만 필터링
         boolean looksLikePayment = WON_PATTERN.matcher(combined).find() && PAY_KEYWORD.matcher(combined).find();
         if (!looksLikePayment) return;
-        // 알려진 결제/문자 앱이거나 제목/본문에 '카드/페이/은행/승인'이 명시된 경우만 허용
-        if (!PAYMENT_PACKAGES.contains(pkg) && !combined.matches(".*(카드|페이|은행|뱅크|승인|결제).*")) return;
+        // 알려진 결제/문자 앱이거나 제목/본문에 '카드/페이/은행/승인/입금/출금/이체'가 명시된 경우만 허용
+        if (!PAYMENT_PACKAGES.contains(pkg) && !combined.matches(".*(카드|페이|은행|뱅크|승인|결제|입금|출금|이체|송금).*")) return;
 
         try {
             JSONObject item = new JSONObject();

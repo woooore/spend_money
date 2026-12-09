@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1208.2';
+  const APP_VERSION = 'v1209.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -1083,6 +1083,8 @@
 
     const hasNativePayAuto = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
     const payAutoOn = S.settings.payAutoEnabled !== false;
+    const payAutoIncOn = S.settings.payAutoIncomeEnabled !== false;
+    const payAutoSelfOn = S.settings.payAutoSelfTransferIgnore !== false;
     const remOn = S.settings.reminderEnabled !== false;
     const remTime = S.settings.reminderTime || '21:00';
     const fam = S.family;
@@ -1115,10 +1117,16 @@
         : `<p class="muted" style="margin:0 0 8px">앱을 열 때 4자리 PIN 번호 또는 등록된 지문/Face ID로 안전하게 잠글 수 있어요.</p>
            <div class="btns" style="margin-top:4px"><button type="button" class="btn" id="sLockOn">🔒 4자리 PIN 잠금 설정</button></div>`}
     </div>
-    <div class="box"><h3>📲 결제 알림(푸시·문자) 자동 기록</h3>
-      <p class="muted" style="margin:0 0 8px">카드사·토스·카카오페이 결제 알림이 오면 가맹점·금액·할부를 자동으로 읽어 가계부에 1초 만에 기록해요.</p>
+    <div class="box"><h3>📲 결제 · 입금 알림(푸시·문자) 자동 기록</h3>
+      <p class="muted" style="margin:0 0 8px">카드사·은행·토스·카카오페이 알림이 오면 결제·출금·입금을 자동으로 읽어 1초 만에 기록해요.</p>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 💳 결제 · 출금 알림 자동 기록
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sPayAutoInc" style="width:auto" ${payAutoIncOn ? 'checked' : ''}> 💰 입금 알림 자동 기록
+      </label>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
-        <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 결제 알림 자동 기록 켜기
+        <input type="checkbox" id="sPayAutoSelf" style="width:auto" ${payAutoSelfOn ? 'checked' : ''}> 🔄 내 계좌 간 이체 자동 제외 <small class="muted">(5분 내 같은 금액 출금↔입금)</small>
       </label>
       ${(hasNativePayAuto || isAdminUser()) ? `<div class="btns" style="margin-top:4px">
         ${hasNativePayAuto ? '<button class="btn" id="openNotifPerm">알림 접근 권한 설정</button>' : ''}
@@ -1191,7 +1199,9 @@
       }
     };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
-    $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제 알림 자동 기록을 켰어요' : '결제 알림 자동 기록을 껐어요'); };
+    $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제·출금 알림 자동 기록을 켰어요' : '결제·출금 알림 자동 기록을 껐어요'); };
+    $('#sPayAutoInc').onchange = e => { S.settings.payAutoIncomeEnabled = e.target.checked; save(); toast(e.target.checked ? '입금 알림 자동 기록을 켰어요' : '입금 알림 자동 기록을 껐어요'); };
+    $('#sPayAutoSelf').onchange = e => { S.settings.payAutoSelfTransferIgnore = e.target.checked; save(); toast(e.target.checked ? '내 계좌 간 이체 자동 제외를 켰어요 🔄' : '내 계좌 간 이체 자동 제외를 껐어요'); };
     if ($('#testPayNotif')) $('#testPayNotif').onclick = openPayAutoTestModal;
     if (hasNativePayAuto) {
       $('#openNotifPerm').onclick = () => window.Capacitor.Plugins.PaymentAuto.openSettings().catch(e => toast(e.message));
@@ -2638,7 +2648,6 @@
   }
 
   function handleIncomingPaymentNotification(ev, isTest) {
-    if (!isTest && S.settings.payAutoEnabled === false) return false;
     S.seenNotifs ||= [];
     if (ev.id && !isTest) {
       if (S.seenNotifs.includes(ev.id)) return false;
@@ -2652,6 +2661,36 @@
     });
     if (!p.ok) return false;
 
+    const evTs = ev.timestamp || Date.now();
+    const selfIgnoreOn = S.settings.payAutoSelfTransferIgnore !== false;
+
+    // 🔄 내 계좌 간 이체(자가 이체) 자동 감지: 5분 이내 동일 금액 출금↔입금 쌍이면 둘 다 지출/수입에서 상계!
+    if (selfIgnoreOn && p.isTransferLike && !p.isCancel) {
+      const oppType = p.type === 'expense' ? 'income' : 'expense';
+      const pairIdx = S.txs.findIndex(x =>
+        x && !isOtherMemberTx(x) && x.type === oppType && x.amount === p.amount &&
+        x.autoNotif && x.autoNotif.isTransferLike && Math.abs(evTs - (x.autoNotif.ts || 0)) <= 5 * 60 * 1000
+      );
+      if (pairIdx >= 0) {
+        const removed = S.txs.splice(pairIdx, 1)[0];
+        save(); render();
+        const t = $('#toast');
+        t.innerHTML = `🔄 내 계좌 간 이체(${won(p.amount)}) 감지 · 지출/수입에서 자동 제외했어요 <button id="undoSelfTr" class="chip">되돌리기</button>`;
+        t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 6500);
+        $('#undoSelfTr').onclick = () => {
+          S.txs.push(removed);
+          save(); t.classList.add('hidden'); render();
+        };
+        return true;
+      }
+    }
+
+    // 사용자 ON/OFF 설정 확인 (지출 vs 입금 개별 제어)
+    if (!isTest) {
+      if (p.type === 'income' && p.isDeposit && S.settings.payAutoIncomeEnabled === false) return false;
+      if ((p.type === 'expense' || p.isCancel) && S.settings.payAutoEnabled === false) return false;
+    }
+
     const addedIds = [];
     let addedGroup = null;
     if (p.type === 'expense' && p.installment > 1) {
@@ -2660,20 +2699,26 @@
       const fp = firstPayDate(p.date, c && c.payDay);
       addedGroup = uid();
       sch.items.forEach((it, i) => {
-        S.txs.push({
+        S.txs.push(stampMember({
           id: uid(), type: 'expense', amount: it.total, date: addMonths(fp, i),
           category: p.category, memo: `[${i + 1}/${p.installment}] ${p.memo}`,
-          cardId: p.cardId, payment: p.payment, installmentGroup: addedGroup, installmentInfo: `${i + 1}/${p.installment}`
-        });
+          cardId: p.cardId, payment: p.payment, installmentGroup: addedGroup, installmentInfo: `${i + 1}/${p.installment}`,
+          autoNotif: { ts: evTs, isTransferLike: !!p.isTransferLike }
+        }));
       });
     } else {
-      const tx = stampMember({ id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment });
+      const tx = stampMember({
+        id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category,
+        memo: p.memo, cardId: p.cardId, payment: p.payment,
+        autoNotif: { ts: evTs, isTransferLike: !!p.isTransferLike }
+      });
       S.txs.push(tx);
       addedIds.push(tx.id);
     }
     save(); selDay = p.date; render();
     const t = $('#toast');
-    t.innerHTML = `📲 결제 알림 자동 기록! ${esc(p.memo)} ${p.type === 'income' ? '+' : '-'}${won(p.amount)}${p.installment > 1 ? ` (${p.installment}개월)` : ''} <button id="undoPayAuto" class="chip">되돌리기</button>`;
+    const kindLbl = p.isDeposit ? '💰 입금 알림' : '📲 결제 알림';
+    t.innerHTML = `${kindLbl} 자동 기록! ${esc(p.memo)} ${p.type === 'income' ? '+' : '-'}${won(p.amount)}${p.installment > 1 ? ` (${p.installment}개월)` : ''} <button id="undoPayAuto" class="chip">되돌리기</button>`;
     t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 6500);
     $('#undoPayAuto').onclick = () => {
       S.txs = S.txs.filter(x => !addedIds.includes(x.id) && (!addedGroup || x.installmentGroup !== addedGroup));
@@ -2685,8 +2730,8 @@
   function openPayAutoTestModal() {
     const samples = [
       { title: '삼성카드', body: '[삼성카드] 11/29 14:22 스타벅스 4,500원 일시불 승인' },
-      { title: '현대카드', body: '[현대카드] 승인 120,000원 3개월 쿠팡' },
-      { title: '토스', body: '[토스] 8,500원 결제 CU편의점' },
+      { title: '카카오뱅크 출금', body: '[카카오뱅크] 출금 100,000원 토스뱅크' },
+      { title: '토스뱅크 입금', body: '[토스뱅크] 입금 100,000원 카카오뱅크' },
       { title: '신한SOL페이', body: '[신한카드] 승인취소 15,000원 올리브영' }
     ];
     openModal(`<h3 style="margin-top:0">🧪 결제 알림 자동기록 테스트</h3>
