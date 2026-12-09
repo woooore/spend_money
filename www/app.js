@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1209.1';
+  const APP_VERSION = 'v1209.2';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -1126,7 +1126,7 @@
         <input type="checkbox" id="sPayAutoInc" style="width:auto" ${payAutoIncOn ? 'checked' : ''}> 💰 입금 알림 자동 기록
       </label>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
-        <input type="checkbox" id="sPayAutoSelf" style="width:auto" ${payAutoSelfOn ? 'checked' : ''}> 🔄 내 계좌 간 이체 자동 제외 <small class="muted">(5분 내 같은 금액 출금↔입금)</small>
+        <input type="checkbox" id="sPayAutoSelf" style="width:auto" ${payAutoSelfOn ? 'checked' : ''}> 🔄 내 계좌 간 이체 자동 제외 <small class="muted">(30초 내 같은 금액 출금↔입금)</small>
       </label>
       ${(hasNativePayAuto || isAdminUser()) ? `<div class="btns" style="margin-top:4px">
         ${hasNativePayAuto ? '<button class="btn" id="openNotifPerm">알림 접근 권한 설정</button>' : ''}
@@ -2664,12 +2664,12 @@
     const evTs = ev.timestamp || Date.now();
     const selfIgnoreOn = S.settings.payAutoSelfTransferIgnore !== false;
 
-    // 🔄 내 계좌 간 이체(자가 이체) 자동 감지: 5분 이내 동일 금액 출금↔입금 쌍이면 둘 다 지출/수입에서 상계!
+    // 🔄 내 계좌 간 이체(자가 이체) 자동 감지: 30초 이내 동일 금액 출금↔입금 쌍이면 둘 다 지출/수입에서 상계!
     if (selfIgnoreOn && p.isTransferLike && !p.isCancel) {
       const oppType = p.type === 'expense' ? 'income' : 'expense';
       const pairIdx = S.txs.findIndex(x =>
         x && !isOtherMemberTx(x) && x.type === oppType && x.amount === p.amount &&
-        x.autoNotif && x.autoNotif.isTransferLike && Math.abs(evTs - (x.autoNotif.ts || 0)) <= 5 * 60 * 1000
+        x.autoNotif && x.autoNotif.isTransferLike && Math.abs(evTs - (x.autoNotif.ts || 0)) <= 30 * 1000
       );
       if (pairIdx >= 0) {
         const removed = S.txs.splice(pairIdx, 1)[0];
