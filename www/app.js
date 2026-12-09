@@ -1,7 +1,7 @@
 (() => {
-  const APP_VERSION = 'v1209.3';
+  const APP_VERSION = 'v1209.4';
   const $ = (s, r = document) => r.querySelector(s);
-  const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} };
+  const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
   const payLabelOf = t => {
     const c = cardOf(t && t.cardId);
@@ -52,7 +52,7 @@
         if (/\d/.test(fmt[pos])) seen++;
         pos++;
       }
-      try { el.setSelectionRange(pos, pos); } catch (e) {}
+      try { el.setSelectionRange(pos, pos); } catch (e) { }
       if (onChange) onChange(num);
     });
   }
@@ -71,12 +71,12 @@
         box.classList.add('step-active');
         box.scrollIntoView({ behavior: 'smooth', block: 'center' });
         const target = el.querySelector('.on') || el.querySelector('button');
-        if (target) setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (e) {} }, 40);
+        if (target) setTimeout(() => { try { target.focus({ preventScroll: true }); } catch (e) { } }, 40);
       } else {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         setTimeout(() => {
-          try { el.focus({ preventScroll: true }); } catch (e) {}
-          if (el.tagName === 'SELECT' && el.showPicker) { try { el.showPicker(); } catch (e) {} }
+          try { el.focus({ preventScroll: true }); } catch (e) { }
+          if (el.tagName === 'SELECT' && el.showPicker) { try { el.showPicker(); } catch (e) { } }
         }, 40);
       }
     }
@@ -143,7 +143,7 @@
   let statsRange = { enabled: false, start: '', end: '' }; // 통계 탭 사용자 지정 기간 조회
 
   function load() {
-    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) {}
+    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) { }
     return { txs: [], cards: [], settings: { salary: 0, budget: 0 } };
   }
   function applyTheme() {
@@ -188,10 +188,10 @@
     syncTimer = setTimeout(() => {
       // 개인 DB에는 내 내역·목표·고정비·카드·설정만 독립 저장 (다른 가족 내역 제외)
       const personalData = Object.assign({}, S, { txs: (S.txs || []).filter(t => !isOtherMemberTx(t)) });
-      apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: personalData }) }).catch(() => {});
+      apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: personalData }) }).catch(() => { });
       // 가족 방에 연동 중이면 내 지출·수입 내역(txs)만 가족 방에 병합 동기화 (타인 내역은 서버에서 원본 보존)
       if (S.family && !S.family.isLocal && S.family.id) {
-        apiFetch('/api/family/data', { method: 'PUT', body: JSON.stringify({ sharedData: getSharedPayload() }) }).catch(() => {});
+        apiFetch('/api/family/data', { method: 'PUT', body: JSON.stringify({ sharedData: getSharedPayload() }) }).catch(() => { });
       }
     }, 500);
   }
@@ -387,11 +387,10 @@
       const t0 = new Date(todayS + 'T00:00:00'), tEnd = new Date(pr.end + 'T00:00:00');
       const daysLeft = Math.max(1, Math.round((tEnd - t0) / 864e5) + 1);
       const perDay = Math.floor(rem / daysLeft);
-      dBar.innerHTML = `<div class="tip ${rem >= 0 ? 'good' : ''}" style="margin:0 12px 10px;text-align:center;font-size:13px">${
-        rem >= 0
+      dBar.innerHTML = `<div class="tip ${rem >= 0 ? 'good' : ''}" style="margin:0 12px 10px;text-align:center;font-size:13px">${rem >= 0
           ? `💡 오늘 써도 되는 돈 <b>${won(perDay)}</b> · 남은 예산 ${won(rem)} <span class="muted">(${daysLeft}일 남음)</span>`
           : `⚠️ 이번 달 예산을 <b class="exp">${won(-rem)}</b> 초과했어요 <span class="muted">(${daysLeft}일 남음)</span>`
-      }</div>`;
+        }</div>`;
     } else {
       dBar.innerHTML = '';
     }
@@ -517,10 +516,9 @@
         <small class="muted" style="font-weight:600">⚡ 1초 원터치 기록</small>
         <button type="button" class="chip" id="manageFavBtn" style="padding:3px 9px;font-size:12px">+ 관리</button>
       </div>
-      <div class="chips" id="favChips">${
-        favs.length
-          ? favs.map((f, i) => `<button type="button" class="chip" data-fi="${i}">${ICON[f.category] || '⚡'} ${esc(f.memo)} ${f.amount.toLocaleString()}</button>`).join('')
-          : '<span class="muted" style="font-size:12px">자주 쓰는 커피·교통 등을 [+ 관리]로 등록해 1초 만에 기록하세요</span>'
+      <div class="chips" id="favChips">${favs.length
+        ? favs.map((f, i) => `<button type="button" class="chip" data-fi="${i}">${ICON[f.category] || '⚡'} ${esc(f.memo)} ${f.amount.toLocaleString()}</button>`).join('')
+        : '<span class="muted" style="font-size:12px">자주 쓰는 커피·교통 등을 [+ 관리]로 등록해 1초 만에 기록하세요</span>'
       }</div>
     </div>`;
 
@@ -953,6 +951,17 @@
 
   function renderManage() {
     const el = $('#tab-manage');
+    const st = cardStats(curKey(), prevKey());
+    const cardsHtml = S.cards.length
+      ? S.cards.map(c => {
+          const s = st[c.id];
+          const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제` : '이번 달 사용액';
+          return `<div class="tx" data-card="${c.id}"><div class="avatar" style="background:${c.color || '#ffd6e0'}">${c.emoji || (c.kind === 'check' ? '🏧' : '💳')}</div><div class="mid">
+            <div><b>${esc(c.nickname || c.name)}</b>${c.isDefault ? '<span class="badge">⭐ 기본</span>' : ''}<span class="badge">${esc(c.company || '')} ${esc(c.name)}</span><span class="badge">${c.kind === 'check' ? '체크' : '신용'}</span></div>
+            <small>${payDateInfo} · <b class="exp">${won(s.spend)}</b></small>
+          </div></div>`;
+        }).join('')
+      : '<div class="empty">등록된 카드가 없어요 · 별명을 등록하면 음성으로 "삼성이로 만원"처럼 바로 기록돼요</div>';
     const recTotal = (S.recurring || []).filter(r => r.active !== false && r.type !== 'income').reduce((a, r) => a + (+r.amount || 0), 0);
     const recListHtml = (S.recurring && S.recurring.length)
       ? S.recurring.map(r => {
@@ -972,6 +981,11 @@
         <button class="chip" id="addRec">+ 고정비 추가</button></div>
       <p class="muted" style="margin:0 0 8px">OTT·보험·월세 등 매달 나가는 돈을 등록하면 매월 지정일(또는 카드 결제일)에 달력에 미리 자동 기록돼요.</p>
       ${recListHtml}</div>
+    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">💳 내 카드 · 별명 등록</h3>
+        <button class="chip" id="addCard">+ 카드 추가</button></div>
+      <p class="muted" style="margin:0 0 8px">카드 별명과 결제일을 등록해 두면 음성 입력과 결제 알림이 카드를 자동으로 연결해 줘요.</p>
+      ${cardsHtml}</div>
     <div class="box" id="sBasicBox"><h3>💰 월급 · 예산 · 월 시작일</h3>
       <label>월급 (음성으로 "월급 들어왔어" 라고 하면 자동 입력돼요)</label><div class="amt-box"><input id="sSalary" type="text" inputmode="numeric" value="${fmtMoney(S.settings.salary)}" placeholder="0"><span class="unit">원</span></div>
       <label>월 예산</label><div class="amt-box"><input id="sBudget" type="text" inputmode="numeric" value="${fmtMoney(S.settings.budget)}" placeholder="0"><span class="unit">원</span></div>
@@ -987,6 +1001,8 @@
       const r = (S.recurring || []).find(item => item.id === x.dataset.rec);
       if (r) openRecurringForm(r);
     });
+    $('#addCard').onclick = () => openCardForm();
+    el.querySelectorAll('[data-card]').forEach(e => e.onclick = () => openCardForm(cardOf(e.dataset.card)));
     $('#addCat').onclick = () => openCatForm();
     el.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => openCatForm(b.dataset.cat));
     bindMoneyInput($('#sSalary'));
@@ -1098,18 +1114,6 @@
 
   function renderSettings() {
     const el = $('#tab-settings');
-    const st = cardStats(curKey(), prevKey());
-    const cardsHtml = S.cards.length
-      ? S.cards.map(c => {
-          const s = st[c.id];
-          const payDateInfo = c.payDay ? `매월 ${c.payDay}일 결제` : '이번 달 사용액';
-          return `<div class="tx" data-card="${c.id}"><div class="avatar" style="background:${c.color || '#ffd6e0'}">${c.emoji || (c.kind === 'check' ? '🏧' : '💳')}</div><div class="mid">
-            <div><b>${esc(c.nickname || c.name)}</b>${c.isDefault ? '<span class="badge">⭐ 기본</span>' : ''}<span class="badge">${esc(c.company || '')} ${esc(c.name)}</span><span class="badge">${c.kind === 'check' ? '체크' : '신용'}</span></div>
-            <small>${payDateInfo} · <b class="exp">${won(s.spend)}</b></small>
-          </div></div>`;
-        }).join('')
-      : '<div class="empty">등록된 카드가 없어요 · 별명을 등록하면 음성으로 "삼성이로 만원"처럼 바로 기록돼요</div>';
-
     const hasNativePayAuto = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
     const payAutoOn = S.settings.payAutoEnabled !== false;
     const payAutoIncOn = S.settings.payAutoIncomeEnabled !== false;
@@ -1122,13 +1126,8 @@
       <div class="btns" style="margin-top:8px"><button class="btn" id="openAuth">${AUTH.user ? '계정 관리 / 동기화' : '로그인 · 회원가입'}</button></div></div>
     <div class="box"><h3>👨‍👩‍👧 가족(부부) 공동 가계부 연동</h3>
       ${fam ? `<p class="muted" style="margin:0 0 8px"><b>${esc(fam.name)}</b> · 입장코드 <b style="color:var(--accent);letter-spacing:1px">${esc(fam.code)}</b>${fam.isLocal ? ' (로컬 테스트)' : ''}<br>구성원: ${fam.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 지출·수입 내역만 조회 공유 (상대방 내역 수정 불가 · 목표/고정비/설정은 각자 독립)</p>`
-            : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 가족의 지출·수입 내역만 서로 볼 수 있게 공유하고, 저축 목표·고정비·카드·설정은 각자 따로 유지해요.</p>'}
+        : '<p class="muted" style="margin:0 0 8px">입장코드와 비밀번호로 가족의 지출·수입 내역만 서로 볼 수 있게 공유하고, 저축 목표·고정비·카드·설정은 각자 따로 유지해요.</p>'}
       <div class="btns" style="margin-top:6px"><button class="btn ${fam ? 'gray' : ''}" id="openFamily">${fam ? '가족 방 관리 / 구성원 추가' : '가족 방 만들기 · 입장하기'}</button></div></div>
-    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <h3 style="margin:0">💳 내 카드 · 별명 등록</h3>
-        <button class="chip" id="addCard">+ 카드 추가</button></div>
-      <p class="muted" style="margin:0 0 8px">카드 별명과 결제일을 등록해 두면 음성 입력과 결제 알림이 카드를 자동으로 연결해 줘요.</p>
-      ${cardsHtml}</div>
     <div class="box"><h3>🔒 앱 잠금 (PIN · 지문/Face ID)</h3>
       ${S.settings.lock && S.settings.lock.enabled
         ? `<p class="muted" style="margin:0 0 8px">4자리 PIN 잠금이 켜져 있어요. 생체인식 사용 시 지문/얼굴을 먼저 확인하고, 3회 실패하면 PIN 입력으로 전환돼요.</p>
@@ -1179,8 +1178,6 @@
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
-    $('#addCard').onclick = () => openCardForm();
-    el.querySelectorAll('[data-card]').forEach(e => e.onclick = () => openCardForm(cardOf(e.dataset.card)));
     const applyReminderSetting = () => {
       S.settings.reminderEnabled = $('#sRemOn').checked;
       S.settings.reminderTime = $('#sRemTime').value || '21:00';
@@ -1230,7 +1227,7 @@
       window.Capacitor.Plugins.PaymentAuto.isEnabled().then(r => {
         const st = $('#payAutoStatus');
         if (st) st.textContent = r.enabled ? '✅ 알림 접근 권한이 켜져 있어요 (결제 시 자동 기록)' : '⚠️ [알림 접근 권한 설정]에서 "말콕"을 켜주세요.';
-      }).catch(() => {});
+      }).catch(() => { });
     }
     $('#themeSeg').onclick = e => { const b = e.target.closest('[data-th]'); if (!b) return; S.settings.theme = b.dataset.th; applyTheme(); save(); renderSettings(); };
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
@@ -1903,10 +1900,10 @@
     }
 
     function stopEngines() {
-      if (webRec) { try { webRec.stop(); } catch (e) {} webRec = null; }
+      if (webRec) { try { webRec.stop(); } catch (e) { } webRec = null; }
       if (nativeSpeech) {
-        nativeSpeech.stop().catch(() => {});
-        if (nativeSpeech.removeAllListeners) nativeSpeech.removeAllListeners().catch(() => {});
+        nativeSpeech.stop().catch(() => { });
+        if (nativeSpeech.removeAllListeners) nativeSpeech.removeAllListeners().catch(() => { });
       }
     }
 
@@ -1997,8 +1994,8 @@
         if (st) st.textContent = '마이크 오류(' + e.error + ') · 아래 칸에 직접 입력할 수 있어요';
         $('#vWave')?.classList.add('paused');
       };
-      r.onend = () => { if (!done && !manualMode && webRec) { try { r.start(); } catch (e) {} } };
-      try { r.start(); armAutoFinish(12000); } catch (e) {}
+      r.onend = () => { if (!done && !manualMode && webRec) { try { r.start(); } catch (e) { } } };
+      try { r.start(); armAutoFinish(12000); } catch (e) { }
       return;
     }
 
@@ -2409,7 +2406,7 @@
           S.txs = fr.sharedData.txs;
         }
       }
-    } catch (e) {}
+    } catch (e) { }
     localStorage.setItem(KEY, JSON.stringify(S));
     render();
   }
@@ -2452,7 +2449,7 @@
         catch (e) { toast('동기화 오류: ' + e.message); }
       };
       $('#aLogout').onclick = async () => {
-        try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+        try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) { }
         AUTH = { serverUrl: $('#aSrv') ? $('#aSrv').value.trim() : srv }; saveAuth(); closeModal(); render(); toast('로그아웃했어요');
       };
       return;
@@ -2763,7 +2760,7 @@
     if (!pa) return;
     const drain = () => pa.drainPending().then(r => {
       (r.items || []).forEach(ev => handleIncomingPaymentNotification(ev, false));
-    }).catch(() => {});
+    }).catch(() => { });
     pa.addListener('paymentNotification', ev => handleIncomingPaymentNotification(ev, false));
     drain();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') drain(); });
@@ -2836,9 +2833,9 @@
 
     let idx = 0, obRec = null;
     const stopObSpeech = () => {
-      if (obRec) { try { obRec.stop(); } catch (e) {} obRec = null; }
+      if (obRec) { try { obRec.stop(); } catch (e) { } obRec = null; }
       const ns = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSpeech;
-      if (ns) { ns.stop().catch(() => {}); if (ns.removeAllListeners) ns.removeAllListeners().catch(() => {}); }
+      if (ns) { ns.stop().catch(() => { }); if (ns.removeAllListeners) ns.removeAllListeners().catch(() => { }); }
     };
     const finishOnboarding = () => {
       stopObSpeech();
@@ -2891,7 +2888,7 @@
           ns.addListener('partial', ev => { if (ev.text) applyResult((acc + ' ' + ev.text).trim()); });
           ns.addListener('segment', ev => { if (ev.text) { acc = (acc + ' ' + ev.text).trim(); applyResult(acc); } });
           ns.start({ lang: 'ko-KR' }).catch(() => { $('#obRes').textContent = '마이크를 시작할 수 없어요. [✨ 예시로 테스트]를 눌러보세요!'; });
-          obRec = { stop: () => ns.stop().catch(() => {}) };
+          obRec = { stop: () => ns.stop().catch(() => { }) };
           return;
         }
         if (SR) {
@@ -2904,7 +2901,7 @@
           };
           r.onerror = () => { $('#obRes').textContent = '마이크 권한이 없거나 조용해요. [✨ 예시로 테스트]로도 체험할 수 있어요!'; };
           r.onend = () => { obRec = null; const b = $('#obMic'); if (b) b.textContent = '🎤 눌러서 따라 말하기'; };
-          try { r.start(); } catch (e) {}
+          try { r.start(); } catch (e) { }
         } else {
           $('#obRes').textContent = '이 브라우저는 웹 음성 API를 지원하지 않아요. [✨ 예시로 테스트]를 눌러보세요!';
           btn.textContent = '🎤 눌러서 따라 말하기';
@@ -2928,7 +2925,7 @@
         .then(() => { if (showFeedback) toast(`⏰ 매일 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}에 알림을 보내드릴게요`); })
         .catch(e => { if (showFeedback) toast(e.message || '알림 권한을 허용해 주세요'); });
     } else {
-      dr.cancel().then(() => { if (showFeedback) toast('매일 알림을 껐어요'); }).catch(() => {});
+      dr.cancel().then(() => { if (showFeedback) toast('매일 알림을 껐어요'); }).catch(() => { });
     }
   }
 
@@ -2965,7 +2962,7 @@
       }
       $('#fmLeave').onclick = async () => {
         if (!confirm('가족 방에서 나갈까요? (내가 기록한 내역과 목표·설정은 그대로 유지돼요)')) return;
-        if (!fam.isLocal && canServer) { try { await apiFetch('/api/family/leave', { method: 'POST' }); } catch (e) {} }
+        if (!fam.isLocal && canServer) { try { await apiFetch('/api/family/leave', { method: 'POST' }); } catch (e) { } }
         S.txs = (S.txs || []).filter(t => !isOtherMemberTx(t));
         delete S.family; memberFilter = 'all'; save(); closeModal(); render(); toast('가족 방에서 나왔어요');
       };
@@ -3049,7 +3046,7 @@
   $('#authBtn').onclick = () => openAuthModal(false);
   if ($('#helpBtn')) $('#helpBtn').onclick = () => { haptic(10); openVoiceOnboarding(true); };
   if (AUTH.token && getServerUrl()) {
-    syncFromServer().catch(() => {}).finally(() => { if (typeof drainWidgetQueue === 'function') drainWidgetQueue(); });
+    syncFromServer().catch(() => { }).finally(() => { if (typeof drainWidgetQueue === 'function') drainWidgetQueue(); });
   }
   initPaymentAuto();
   syncDailyReminder(false);
@@ -3438,7 +3435,7 @@
       try {
         const ok = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
         return ok ? { ok: true, kind: 'webauthn' } : { ok: false, reason: '이 기기에서 Face ID/지문을 지원하지 않아요' };
-      } catch (e) {}
+      } catch (e) { }
     }
     return { ok: false, reason: '웹(HTTP)에서는 4자리 PIN 잠금을 이용해 주세요 (안드로이드 앱·HTTPS에서 지문/Face ID 지원)' };
   }
@@ -3489,7 +3486,7 @@
 
   const PIN_GUARD_KEY = 'malkok_pin_guard_v1';
   const loadPinGuard = () => { try { return JSON.parse(localStorage.getItem(PIN_GUARD_KEY)) || { fails: 0, lockedUntil: 0 }; } catch (e) { return { fails: 0, lockedUntil: 0 }; } };
-  const savePinGuard = g => { try { localStorage.setItem(PIN_GUARD_KEY, JSON.stringify(g)); } catch (e) {} };
+  const savePinGuard = g => { try { localStorage.setItem(PIN_GUARD_KEY, JSON.stringify(g)); } catch (e) { } };
   const clearPinGuard = () => savePinGuard({ fails: 0, lockedUntil: 0 });
 
   let lockActive = false;
@@ -3587,7 +3584,7 @@
         $('#recBack').onclick = renderPinView;
         $('#recLogout').onclick = async () => {
           if (!confirm('로그아웃하고 로그인 화면에서 이메일 인증으로 비밀번호를 찾으시겠어요?')) return;
-          try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+          try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) { }
           const srv = getServerUrl();
           AUTH = { serverUrl: srv }; saveAuth();
           delete S.settings.lock; save(); clearPinGuard();
@@ -3726,7 +3723,7 @@
       document.body.classList.toggle('kb-open', kbOpen);
       if (kbOpen && isInputEl(document.activeElement)) {
         const el = document.activeElement;
-        setTimeout(() => { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} }, 60);
+        setTimeout(() => { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { } }, 60);
       }
     };
     if (window.visualViewport) {
@@ -3739,7 +3736,7 @@
       const el = e.target;
       setTimeout(() => {
         syncKb();
-        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) {}
+        try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (err) { }
       }, 280);
     });
     document.addEventListener('focusout', () => {
@@ -3781,7 +3778,7 @@
         res.voices.forEach(v => { if (v && v.text) handleVoice(v.text); });
       }
       if (res && res.action === 'manual') triggerWidgetManual();
-    } catch (e) {}
+    } catch (e) { }
     finally { drainingWidget = false; }
   }
   function initWidgetBridge() {
