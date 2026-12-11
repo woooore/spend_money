@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1209.4';
+  const APP_VERSION = 'v1211.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -148,7 +148,7 @@
   }
   function applyTheme() {
     const t = S.settings.theme;
-    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
   }
   applyTheme();
   S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.goals ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
@@ -1167,14 +1167,17 @@
         ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
       </div></div>
     <div class="box"><h3>화면 모드</h3><div class="seg" id="themeSeg">
-      <button data-th="auto" class="${!S.settings.theme || S.settings.theme === 'auto' ? 'on i' : ''}">자동</button>
-      <button data-th="light" class="${S.settings.theme === 'light' ? 'on i' : ''}">라이트</button>
-      <button data-th="dark" class="${S.settings.theme === 'dark' ? 'on i' : ''}">다크</button></div>
-      <p class="muted" style="margin:8px 0 0">자동은 휴대폰의 다크/라이트 설정을 따라가요.</p></div>
+      <button data-th="light" class="${(!S.settings.theme || S.settings.theme === 'light') ? 'on i' : ''}">라이트</button>
+      <button data-th="dark" class="${S.settings.theme === 'dark' ? 'on i' : ''}">다크</button>
+      <button data-th="auto" class="${S.settings.theme === 'auto' ? 'on i' : ''}">시스템에 맞게</button></div>
+      <p class="muted" style="margin:8px 0 0">기본은 밝은 화면이에요. '시스템에 맞게'를 선택하면 휴대폰 설정에 따라 자동 전환돼요.</p></div>
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3>
       <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 20일 유튜브 프리미엄 14900원" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
-      <div class="btns" style="margin-top:8px"><button class="btn gray" id="replayOnboard">🎤 음성 따라 말하기 튜토리얼</button></div></div>
+      <div class="btns" style="margin-top:8px">
+        <button class="btn gray" id="replayIntro">✨ 시작 안내 다시 보기</button>
+        <button class="btn gray" id="replayOnboard">🎤 음성 튜토리얼</button>
+      </div></div>
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
@@ -1218,6 +1221,7 @@
       }
     };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
+    if ($('#replayIntro')) $('#replayIntro').onclick = () => openWelcomeIntro(true);
     $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제·출금 알림 자동 기록을 켰어요' : '결제·출금 알림 자동 기록을 껐어요'); };
     $('#sPayAutoInc').onchange = e => { S.settings.payAutoIncomeEnabled = e.target.checked; save(); toast(e.target.checked ? '입금 알림 자동 기록을 켰어요' : '입금 알림 자동 기록을 껐어요'); };
     $('#sPayAutoSelf').onchange = e => { S.settings.payAutoSelfTransferIgnore = e.target.checked; save(); toast(e.target.checked ? '내 계좌 간 이체 자동 제외를 켰어요 🔄' : '내 계좌 간 이체 자동 제외를 껐어요'); };
@@ -3793,6 +3797,115 @@
     if (!AUTH.token || !getServerUrl()) setTimeout(drainWidgetQueue, 250);
   }
 
+  // ---------- ✨ 애플 스타일 풀스크린 웰컴 온보딩 (인사 → 사용법 → 로그인/회원가입) ----------
+  function openWelcomeIntro(fromSettings = false) {
+    const el = $('#welcomeIntro');
+    if (!el) { if (!fromSettings) openAuthModal(true); return; }
+    let idx = 0;
+    const slides = [
+      {
+        hero: true,
+        title: '안녕하세요.',
+        sub: '말로 콕 집어서 기록하는 똑똑한 가계부, 말콕입니다.\n시작하기 전에 간단한 사용법을 알려드릴게요.',
+        cta: '사용법 보기 →'
+      },
+      {
+        icon: '🎤',
+        title: '말 한마디로\n1초 만에 기록해요',
+        sub: '복잡하게 입력할 필요 없이 말하듯 적어보세요.\n영수증 사진과 카드·은행 알림도 자동으로 기록됩니다.',
+        cards: [
+          { ic: '🍜', t: '“점심 김밥 만원, 카페 오천원”', d: '여러 건을 한 번에 말해도 자동으로 나눠서 저장해요' },
+          { ic: '🤝', t: '“회식 10만원 4명 엔빵했어”', d: '내 실제 부담금만 예산과 통계에 똑똑하게 반영돼요' },
+          { ic: '🗓️', t: '“내일 교통비 5천원 쓸 예정”', d: '어제·내일·다음주 일정까지 날짜를 알아서 맞춰줘요' }
+        ],
+        cta: '다음 →'
+      },
+      {
+        icon: '✨',
+        title: '고정비 · 통계 · 위젯까지\n한눈에 관리하세요',
+        sub: '매일 쓰기 편하도록 꼭 필요한 기능만 깔끔하게 담았어요.',
+        cards: [
+          { ic: '🔁', t: '매달 고정비 자동 달력 기록', d: 'OTT·보험·월세를 등록하면 매달 날짜에 미리 찍혀요' },
+          { ic: '📊', t: '기간별 통계 & 소비 습관 리포트', d: '원하는 날짜 구간 조회와 돈 새는 구멍을 바로 확인해요' },
+          { ic: '📱', t: '홈 화면 3×1 빠른 음성 위젯', d: '앱을 열지 않고 배경화면에서 바로 말하고 저장해요' }
+        ],
+        cta: '다음 →'
+      },
+      {
+        icon: '👨‍👩‍👧',
+        title: '이제 시작할\n준비가 되었어요',
+        sub: '로그인하면 휴대폰·아이폰·PC 어디서나 자동 동기화되고,\n가족 가계부 공유와 지문/PIN 잠금까지 안전하게 쓸 수 있어요.',
+        cards: [
+          { ic: '🔒', t: '가족 공유도 안전하게', d: '지출·수입만 함께 보고, 상대방 내역은 수정할 수 없어요' },
+          { ic: '👆', t: '지문 · Face ID · 4자리 PIN', d: '설정에서 앱 잠금과 입금·이체 자동 제외를 켜보세요' }
+        ],
+        cta: fromSettings ? '닫고 가계부로 돌아가기' : '로그인 · 회원가입하고 시작하기',
+        isLast: true
+      }
+    ];
+
+    const closeIntro = (nextAction) => {
+      S.settings.introDone = true;
+      save();
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      if (nextAction === 'auth') openAuthModal(true);
+      else if (nextAction === 'guest') {
+        S.settings.guestStarted = true;
+        save(); render();
+        toast('이 기기에 자동 저장돼요! 우측 상단에서 언제든 로그인할 수 있어요 ✨');
+      }
+    };
+
+    let touchX = 0;
+    const renderSlide = () => {
+      const s = slides[idx];
+      const dots = slides.map((_, i) => `<i class="${i === idx ? 'on' : ''}"></i>`).join('');
+      const bodyHtml = s.hero
+        ? `<div class="wi-slide">
+            <img class="wi-logo" src="logo.png" alt="말콕" onerror="this.style.display='none'">
+            <h1 class="wi-hello">${esc(s.title)}</h1>
+            <p class="wi-sub">${esc(s.sub).replace(/\n/g, '<br>')}</p>
+          </div>`
+        : `<div class="wi-slide">
+            <div style="font-size:40px;margin-bottom:10px">${s.icon}</div>
+            <h2 class="wi-title">${esc(s.title).replace(/\n/g, '<br>')}</h2>
+            <p class="wi-sub">${esc(s.sub).replace(/\n/g, '<br>')}</p>
+            <div class="wi-cards">${(s.cards || []).map(c => `<div class="wi-card"><div class="wi-ic">${c.ic}</div><div><b>${esc(c.t)}</b><small>${esc(c.d)}</small></div></div>`).join('')}</div>
+          </div>`;
+      el.innerHTML = `
+        <div class="wi-top">
+          ${!s.isLast ? `<button type="button" class="wi-skip" id="wiSkip">${fromSettings ? '닫기' : '건너뛰기'}</button>` : ''}
+        </div>
+        <div class="wi-body" id="wiSwipeArea">${bodyHtml}</div>
+        <div class="wi-foot">
+          <div class="wi-dots">${dots}</div>
+          <button type="button" class="wi-cta" id="wiNext">${esc(s.cta)}</button>
+          ${s.isLast && !fromSettings ? '<button type="button" class="wi-ghost" id="wiGuest">로그인 없이 이 폰에서만 바로 시작하기 →</button>' : (idx > 0 ? '<button type="button" class="wi-ghost" id="wiPrev">← 이전으로</button>' : '<span style="height:26px"></span>')}
+        </div>`;
+      if ($('#wiSkip')) $('#wiSkip').onclick = () => { haptic(8); closeIntro(fromSettings ? null : 'auth'); };
+      $('#wiNext').onclick = () => {
+        haptic(12);
+        if (idx < slides.length - 1) { idx++; renderSlide(); }
+        else closeIntro(fromSettings ? null : 'auth');
+      };
+      if ($('#wiPrev')) $('#wiPrev').onclick = () => { haptic(8); idx--; renderSlide(); };
+      if ($('#wiGuest')) $('#wiGuest').onclick = () => { haptic(12); closeIntro('guest'); };
+      const sw = $('#wiSwipeArea');
+      if (sw) {
+        sw.ontouchstart = e => { touchX = e.touches[0].clientX; };
+        sw.ontouchend = e => {
+          const dx = e.changedTouches[0].clientX - touchX;
+          if (dx < -45 && idx < slides.length - 1) { haptic(8); idx++; renderSlide(); }
+          else if (dx > 45 && idx > 0) { haptic(8); idx--; renderSlide(); }
+        };
+      }
+    };
+
+    el.classList.remove('hidden');
+    renderSlide();
+  }
+
   document.querySelectorAll('nav button').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
   $('#prevM').onclick = () => shiftMonth(-1);
   $('#nextM').onclick = () => shiftMonth(1);
@@ -3801,6 +3914,7 @@
   if (S.settings.lock && S.settings.lock.enabled && S.settings.lock.pinHash) {
     openLockScreen({ mode: 'unlock', onSuccess: () => { if (pendingWidgetManual) { pendingWidgetManual = false; setTimeout(() => openForm(), 120); } } });
   } else if (!AUTH.token && !S.settings.guestStarted) {
-    setTimeout(() => openAuthModal(true), 120);
+    if (!S.settings.introDone) openWelcomeIntro(false);
+    else setTimeout(() => openAuthModal(true), 120);
   }
 })();
