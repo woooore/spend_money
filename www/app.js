@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1211.1';
+  const APP_VERSION = 'v1212.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -149,6 +149,7 @@
   function applyTheme() {
     const t = S.settings.theme;
     document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
+    document.documentElement.dataset.accent = S.settings.accent || 'rose';
   }
   applyTheme();
   S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.goals ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
@@ -1170,7 +1171,17 @@
       <button data-th="light" class="${(!S.settings.theme || S.settings.theme === 'light') ? 'on i' : ''}">라이트</button>
       <button data-th="dark" class="${S.settings.theme === 'dark' ? 'on i' : ''}">다크</button>
       <button data-th="auto" class="${S.settings.theme === 'auto' ? 'on i' : ''}">시스템에 맞게</button></div>
-      <p class="muted" style="margin:8px 0 0">기본은 밝은 화면이에요. '시스템에 맞게'를 선택하면 휴대폰 설정에 따라 자동 전환돼요.</p></div>
+      <p class="muted" style="margin:8px 0 12px">기본은 밝은 화면이에요. '시스템에 맞게'를 선택하면 휴대폰 설정에 따라 자동 전환돼요.</p>
+      <h3 style="margin-top:4px">🎨 테마 색상</h3>
+      <div class="accent-grid" id="accentGrid">${[
+        ['rose', '로즈 핑크', '#f0627f'],
+        ['blue', '오션 블루', '#2f7cf6'],
+        ['green', '포레스트', '#189c6a'],
+        ['slate', '모노 블랙', '#22262e'],
+        ['violet', '바이올렛', '#7c5cff'],
+        ['amber', '웜 앰버', '#e07a24']
+      ].map(([id, name, col]) => `<button type="button" class="accent-opt ${(S.settings.accent || 'rose') === id ? 'on' : ''}" data-ac="${id}"><i class="accent-dot" style="background:${col}"></i><span>${name}</span></button>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 0">가족 연동 중에도 각자 원하는 색상으로 따로 쓸 수 있어요.</p></div>
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3>
       <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 20일 유튜브 프리미엄 14900원" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
@@ -1234,6 +1245,13 @@
       }).catch(() => { });
     }
     $('#themeSeg').onclick = e => { const b = e.target.closest('[data-th]'); if (!b) return; S.settings.theme = b.dataset.th; applyTheme(); save(); renderSettings(); };
+    $('#accentGrid').onclick = e => {
+      const b = e.target.closest('[data-ac]'); if (!b) return;
+      haptic(10);
+      S.settings.accent = b.dataset.ac;
+      applyTheme(); save(); renderSettings();
+      toast('🎨 테마 색상을 변경했어요!');
+    };
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
   }
 

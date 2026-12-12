@@ -13,12 +13,13 @@
   <link rel="apple-touch-icon" href="logo.png">
   <title>말콕 - 말로 콕 집어서 기록</title>
   <link rel="icon" href="logo.png">
-  <link rel="stylesheet" href="style.css?v=1211.1">
+  <link rel="stylesheet" href="style.css?v=1212.1">
   <script>
-    // 깜빡임 방지: 기본은 밝은(light) 버전, 사용자가 다크 또는 시스템에 맞게(auto) 선택 시 반영
+    // 깜빡임 방지: 기본은 밝은(light) 버전 + 선택한 테마 색상(accent) 먼저 적용
     try {
-      const t = (JSON.parse(localStorage.getItem('howSpendMoney.v1')) || {}).settings?.theme;
-      document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
+      const st = (JSON.parse(localStorage.getItem('howSpendMoney.v1')) || {}).settings || {};
+      document.documentElement.dataset.theme = (st.theme === 'dark' || st.theme === 'auto') ? st.theme : 'light';
+      if (st.accent) document.documentElement.dataset.accent = st.accent;
     } catch (e) { document.documentElement.dataset.theme = 'light'; }
   </script>
 </head>
@@ -95,9 +96,9 @@
   <div id="welcomeIntro" class="hidden"></div>
   <div id="toast" class="hidden"></div>
 
-  <script src="parser.js?v=1211.1"></script>
-  <script src="cards-db.js?v=1211.1"></script>
-  <script src="app.js?v=1211.1"></script>
+  <script src="parser.js?v=1212.1"></script>
+  <script src="cards-db.js?v=1212.1"></script>
+  <script src="app.js?v=1212.1"></script>
 </body>
 
 </html>
