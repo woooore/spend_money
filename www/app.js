@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1212.1';
+  const APP_VERSION = 'v1213.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -1120,7 +1120,7 @@
     const payAutoIncOn = S.settings.payAutoIncomeEnabled !== false;
     const payAutoSelfOn = S.settings.payAutoSelfTransferIgnore !== false;
     const remOn = S.settings.reminderEnabled !== false;
-    const remTime = S.settings.reminderTime || '21:00';
+    const remTimes = getReminderTimes();
     const fam = S.family;
     el.innerHTML = `<div class="box"><h3>👤 계정 · 서버 동기화</h3>
       <p class="muted" style="margin:0 0 8px">${AUTH.user ? `<b>${esc(AUTH.user.username)}</b>님으로 로그인 중 (자동 동기화)` : '로그인하면 휴대폰·PC 어디서나 내역이 동기화되고, 가족 연동도 가능해요.'}</p>
@@ -1158,15 +1158,20 @@
         ${isAdminUser() ? '<button class="btn gray" id="testPayNotif">🧪 결제 알림 테스트</button>' : ''}
       </div>` : ''}
       ${hasNativePayAuto ? '<p id="payAutoStatus" class="muted" style="margin:6px 0 0">권한 상태 확인 중...</p>' : ''}</div>
-    <div class="box"><h3>⏰ 매일 가계부 작성 알림</h3>
-      <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 팝업 알림을 보내드려요.</p>
+    <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <h3 style="margin:0">⏰ 매일 가계부 작성 알림</h3>
+        <button type="button" class="chip" id="sRemAdd">+ 시간 추가</button></div>
+      <p class="muted" style="margin:0 0 8px">매일 정해진 시간에 "오늘 가계부 작성하셨나요?" 알림을 보내드려요. (최대 5개)</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
         <input type="checkbox" id="sRemOn" style="width:auto" ${remOn ? 'checked' : ''}> 매일 알림 받기
       </label>
-      <div style="display:flex;gap:8px;align-items:center">
-        <input id="sRemTime" type="time" value="${esc(remTime)}" style="flex:1">
-        ${isAdminUser() ? '<button type="button" class="btn gray" id="sRemTest" style="white-space:nowrap">🔔 알림 테스트</button>' : ''}
-      </div></div>
+      <div id="sRemList" style="display:flex;flex-direction:column;gap:6px">
+        ${remTimes.map((tm, i) => `<div style="display:flex;gap:6px;align-items:center">
+          <input class="remTimeInp" data-ri="${i}" type="time" value="${esc(tm)}" style="flex:1">
+          ${remTimes.length > 1 ? `<button type="button" class="chip remDel" data-ri="${i}" style="padding:8px 11px;color:var(--exp)">×</button>` : ''}
+        </div>`).join('')}
+      </div>
+      ${isAdminUser() ? '<div class="btns" style="margin-top:8px"><button type="button" class="btn gray" id="sRemTest">🔔 알림 테스트</button></div>' : ''}</div>
     <div class="box"><h3>화면 모드</h3><div class="seg" id="themeSeg">
       <button data-th="light" class="${(!S.settings.theme || S.settings.theme === 'light') ? 'on i' : ''}">라이트</button>
       <button data-th="dark" class="${S.settings.theme === 'dark' ? 'on i' : ''}">다크</button>
@@ -1192,20 +1197,44 @@
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
-    const applyReminderSetting = () => {
+    const saveReminderTimes = (customMsg) => {
       S.settings.reminderEnabled = $('#sRemOn').checked;
-      S.settings.reminderTime = $('#sRemTime').value || '21:00';
+      const vals = [...el.querySelectorAll('.remTimeInp')].map(inp => inp.value || '21:00');
+      S.settings.reminderTimes = vals.length ? vals : ['21:00'];
+      S.settings.reminderTime = S.settings.reminderTimes[0];
       save();
-      syncDailyReminder(true);
+      syncDailyReminder(true, customMsg);
     };
-    $('#sRemOn').onchange = applyReminderSetting;
-    $('#sRemTime').onchange = applyReminderSetting;
+    $('#sRemOn').onchange = () => saveReminderTimes();
+    el.querySelectorAll('.remTimeInp').forEach(inp => inp.onchange = () => saveReminderTimes('알림 시간이 저장되었습니다'));
+    $('#sRemAdd').onclick = () => {
+      const curList = getReminderTimes();
+      if (curList.length >= 5) return toast('알림 시간은 최대 5개까지 추가할 수 있어요');
+      const defaults = ['12:30', '18:30', '21:00', '09:00', '22:00'];
+      const next = defaults.find(t => !curList.includes(t)) || '12:00';
+      S.settings.reminderTimes = [...curList, next];
+      S.settings.reminderTime = S.settings.reminderTimes[0];
+      save();
+      renderSettings();
+      syncDailyReminder(true, '알림 시간이 추가되었습니다');
+    };
+    el.querySelectorAll('.remDel').forEach(b => b.onclick = () => {
+      const idx = +b.dataset.ri;
+      const curList = getReminderTimes();
+      if (curList.length <= 1) return;
+      curList.splice(idx, 1);
+      S.settings.reminderTimes = curList;
+      S.settings.reminderTime = curList[0];
+      save();
+      renderSettings();
+      syncDailyReminder(true, '알림 시간이 삭제되었습니다');
+    });
     if ($('#sRemTest')) $('#sRemTest').onclick = () => {
       const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
       if (dr) {
         dr.testNow().then(() => toast('상단 알림바를 확인해 보세요 🔔')).catch(e => toast(e.message || '알림 권한을 허용해 주세요'));
       } else {
-        toast('🐣 오늘 가계부 작성하셨나요? (앱에서는 매일 ' + ($('#sRemTime').value || '21:00') + '에 푸시 알림이 떠요)', 4500);
+        toast('🐣 오늘 가계부 작성하셨나요? (' + getReminderTimes().join(', ') + ')', 4000);
       }
     };
     if ($('#sLockOn')) $('#sLockOn').onclick = () => startPinSetupFlow();
@@ -2933,21 +2962,30 @@
     renderStep();
   }
 
-  // ---------- 매일 저녁 9시 가계부 작성 알림 동기화 ----------
-  function syncDailyReminder(showFeedback) {
+  // ---------- 매일 가계부 작성 알림 동기화 (다중 시간 지원) ----------
+  function getReminderTimes() {
+    if (Array.isArray(S.settings.reminderTimes) && S.settings.reminderTimes.length) {
+      return S.settings.reminderTimes.filter(t => typeof t === 'string' && t.includes(':'));
+    }
+    return [S.settings.reminderTime || '21:00'];
+  }
+  function syncDailyReminder(showFeedback, customMsg) {
     const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
     const enabled = S.settings.reminderEnabled !== false;
-    const [hh, mm] = String(S.settings.reminderTime || '21:00').split(':').map(n => +n || 0);
+    const times = getReminderTimes();
+    const okMsg = customMsg || '매일 알림 받기 설정이 활성화되었습니다';
+    const offMsg = '매일 알림 받기 설정이 해제되었습니다';
     if (!dr) {
-      if (showFeedback) toast(enabled ? `매일 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} 알림을 저장했어요 (안드로이드 앱에서 푸시로 울려요)` : '매일 알림을 껐어요');
+      if (showFeedback) toast(enabled ? okMsg : offMsg);
       return;
     }
     if (enabled) {
-      dr.schedule({ hour: hh, minute: mm })
-        .then(() => { if (showFeedback) toast(`⏰ 매일 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}에 알림을 보내드릴게요`); })
+      const [hh, mm] = String(times[0] || '21:00').split(':').map(n => +n || 0);
+      dr.schedule({ times, hour: hh, minute: mm })
+        .then(() => { if (showFeedback) toast(okMsg); })
         .catch(e => { if (showFeedback) toast(e.message || '알림 권한을 허용해 주세요'); });
     } else {
-      dr.cancel().then(() => { if (showFeedback) toast('매일 알림을 껐어요'); }).catch(() => { });
+      dr.cancel().then(() => { if (showFeedback) toast(offMsg); }).catch(() => { });
     }
   }
 

@@ -12,35 +12,54 @@ import android.os.Build;
 
 import androidx.core.app.NotificationCompat;
 
+import org.json.JSONArray;
+
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.List;
 
 /**
- * 매일 지정한 시간(기본 저녁 9시)에 "오늘 가계부 작성하셨나요?" 푸시 알림을 띄우는 리시버.
+ * 매일 지정한 여러 시간(최대 5개)에 "오늘 가계부 작성하셨나요?" 푸시 알림을 띄우는 리시버.
  */
 public class DailyReminderReceiver extends BroadcastReceiver {
     public static final String CHANNEL_ID = "daily_ledger_reminder";
     public static final String PREF_NAME = "how_spend_money_reminder";
     public static final String KEY_ENABLED = "enabled";
-    public static final String KEY_HOUR = "hour";
-    public static final String KEY_MINUTE = "minute";
-    private static final int REQ_CODE = 9021;
+    public static final String KEY_TIMES = "times_json";
+    private static final int LEGACY_REQ_CODE = 9021;
+    private static final int REQ_BASE = 9100;
+    private static final int MAX_SLOTS = 10;
 
     @Override
     public void onReceive(Context context, Intent intent) {
         SharedPreferences sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         boolean enabled = sp.getBoolean(KEY_ENABLED, false);
-        int hour = sp.getInt(KEY_HOUR, 21);
-        int minute = sp.getInt(KEY_MINUTE, 0);
 
         if (Intent.ACTION_BOOT_COMPLETED.equals(intent != null ? intent.getAction() : null)) {
-            if (enabled) scheduleNext(context, hour, minute);
+            if (enabled) scheduleAll(context, loadTimes(sp));
             return;
         }
         if (!enabled) return;
 
         showNotification(context);
+        int slot = intent != null ? intent.getIntExtra("slot", 0) : 0;
+        int hour = intent != null ? intent.getIntExtra("hour", 21) : 21;
+        int minute = intent != null ? intent.getIntExtra("minute", 0) : 0;
         // 내일 같은 시간으로 자동 재예약
-        scheduleNext(context, hour, minute);
+        scheduleSlot(context, slot, hour, minute);
+    }
+
+    public static List<String> loadTimes(SharedPreferences sp) {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(sp.getString(KEY_TIMES, "[\"21:00\"]"));
+            for (int i = 0; i < arr.length(); i++) {
+                String s = arr.optString(i, "").trim();
+                if (s.contains(":")) out.add(s);
+            }
+        } catch (Exception ignored) {}
+        if (out.isEmpty()) out.add("21:00");
+        return out;
     }
 
     public static void showNotification(Context context) {
@@ -53,14 +72,14 @@ public class DailyReminderReceiver extends BroadcastReceiver {
                 "매일 가계부 작성 알림",
                 NotificationManager.IMPORTANCE_DEFAULT
             );
-            ch.setDescription("매일 저녁 가계부 작성을 알려드립니다.");
+            ch.setDescription("매일 가계부 작성을 알려드립니다.");
             nm.createNotificationChannel(ch);
         }
 
         Intent launch = new Intent(context, MainActivity.class);
         launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentPi = PendingIntent.getActivity(
-            context, REQ_CODE + 1, launch,
+            context, LEGACY_REQ_CODE + 1, launch,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
@@ -72,10 +91,27 @@ public class DailyReminderReceiver extends BroadcastReceiver {
             .setContentIntent(contentPi)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT);
 
-        nm.notify(REQ_CODE, b.build());
+        nm.notify(LEGACY_REQ_CODE, b.build());
     }
 
-    public static void scheduleNext(Context context, int hour, int minute) {
+    public static void scheduleAll(Context context, List<String> times) {
+        cancel(context);
+        if (times == null) return;
+        int idx = 0;
+        for (String t : times) {
+            if (idx >= MAX_SLOTS) break;
+            String[] parts = t.split(":");
+            if (parts.length < 2) continue;
+            try {
+                int h = Math.max(0, Math.min(23, Integer.parseInt(parts[0].trim())));
+                int m = Math.max(0, Math.min(59, Integer.parseInt(parts[1].trim())));
+                scheduleSlot(context, idx, h, m);
+                idx++;
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public static void scheduleSlot(Context context, int slot, int hour, int minute) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
@@ -89,8 +125,11 @@ public class DailyReminderReceiver extends BroadcastReceiver {
         }
 
         Intent i = new Intent(context, DailyReminderReceiver.class);
+        i.putExtra("slot", slot);
+        i.putExtra("hour", hour);
+        i.putExtra("minute", minute);
         PendingIntent pi = PendingIntent.getBroadcast(
-            context, REQ_CODE, i,
+            context, REQ_BASE + slot, i,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
@@ -105,11 +144,12 @@ public class DailyReminderReceiver extends BroadcastReceiver {
     public static void cancel(Context context) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
-        Intent i = new Intent(context, DailyReminderReceiver.class);
-        PendingIntent pi = PendingIntent.getBroadcast(
-            context, REQ_CODE, i,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-        am.cancel(pi);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        Intent legacy = new Intent(context, DailyReminderReceiver.class);
+        am.cancel(PendingIntent.getBroadcast(context, LEGACY_REQ_CODE, legacy, flags));
+        for (int s = 0; s < MAX_SLOTS; s++) {
+            Intent i = new Intent(context, DailyReminderReceiver.class);
+            am.cancel(PendingIntent.getBroadcast(context, REQ_BASE + s, i, flags));
+        }
     }
 }

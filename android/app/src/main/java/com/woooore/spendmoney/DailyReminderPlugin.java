@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -14,6 +15,11 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.List;
+
 @CapacitorPlugin(
     name = "DailyReminder",
     permissions = {
@@ -21,45 +27,53 @@ import com.getcapacitor.annotation.PermissionCallback;
     }
 )
 public class DailyReminderPlugin extends Plugin {
-    private int pendingHour = 21;
-    private int pendingMinute = 0;
+    private List<String> pendingTimes = new ArrayList<>();
 
     @PluginMethod
     public void schedule(PluginCall call) {
-        int hour = call.getInt("hour", 21);
-        int minute = call.getInt("minute", 0);
-        pendingHour = Math.max(0, Math.min(23, hour));
-        pendingMinute = Math.max(0, Math.min(59, minute));
+        List<String> list = new ArrayList<>();
+        JSArray arr = call.getArray("times");
+        if (arr != null && arr.length() > 0) {
+            for (int i = 0; i < arr.length(); i++) {
+                String t = arr.optString(i, "").trim();
+                if (t.contains(":")) list.add(t);
+            }
+        }
+        if (list.isEmpty()) {
+            int h = Math.max(0, Math.min(23, call.getInt("hour", 21)));
+            int m = Math.max(0, Math.min(59, call.getInt("minute", 0)));
+            list.add(String.format("%02d:%02d", h, m));
+        }
+        pendingTimes = list;
 
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
             requestPermissionForAlias("notifications", call, "onNotifPerm");
             return;
         }
-        applySchedule(call, pendingHour, pendingMinute);
+        applySchedule(call, pendingTimes);
     }
 
     @PermissionCallback
     private void onNotifPerm(PluginCall call) {
         if (getPermissionState("notifications") == PermissionState.GRANTED) {
-            applySchedule(call, pendingHour, pendingMinute);
+            applySchedule(call, pendingTimes);
         } else {
             call.reject("알림 권한이 허용되지 않았어요");
         }
     }
 
-    private void applySchedule(PluginCall call, int hour, int minute) {
+    private void applySchedule(PluginCall call, List<String> times) {
         Context ctx = getContext();
         SharedPreferences sp = ctx.getSharedPreferences(DailyReminderReceiver.PREF_NAME, Context.MODE_PRIVATE);
+        JSONArray json = new JSONArray(times);
         sp.edit()
             .putBoolean(DailyReminderReceiver.KEY_ENABLED, true)
-            .putInt(DailyReminderReceiver.KEY_HOUR, hour)
-            .putInt(DailyReminderReceiver.KEY_MINUTE, minute)
+            .putString(DailyReminderReceiver.KEY_TIMES, json.toString())
             .apply();
-        DailyReminderReceiver.scheduleNext(ctx, hour, minute);
+        DailyReminderReceiver.scheduleAll(ctx, times);
         JSObject ret = new JSObject();
         ret.put("ok", true);
-        ret.put("hour", hour);
-        ret.put("minute", minute);
+        ret.put("count", times.size());
         call.resolve(ret);
     }
 
