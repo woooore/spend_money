@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1214.6';
+  const APP_VERSION = 'v1214.7';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -2265,8 +2265,14 @@
       r.onerror = e => {
         if (e.error === 'no-speech' || e.error === 'aborted') return;
         const st = $('#vStatus');
-        if (st) st.textContent = '마이크 오류(' + e.error + ') · 아래 칸에 직접 입력할 수 있어요';
+        const msg = (e.error === 'not-allowed' || e.error === 'service-not-allowed')
+          ? (location.protocol !== 'https:'
+            ? '웹(HTTP)에서는 마이크가 제한돼요 · 아래 칸을 눌러 자판 마이크(🎤)로 입력해 주세요'
+            : '마이크 권한이 거부됐어요 · 설정에서 마이크를 허용하거나 아래 칸에 직접 입력해 주세요')
+          : '마이크 오류(' + e.error + ') · 아래 칸에 직접 입력할 수 있어요';
+        if (st) st.textContent = msg;
         $('#vWave')?.classList.add('paused');
+        setTimeout(() => $('#vInput')?.focus(), 60);
       };
       r.onend = () => { if (!done && !manualMode && webRec) { try { r.start(); } catch (e) { } } };
       try { r.start(); armAutoFinish(12000); } catch (e) { }

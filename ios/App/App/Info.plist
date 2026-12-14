@@ -75,5 +75,13 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>음성으로 지출과 수입을 빠르게 기록하기 위해 마이크 접근 권한이 필요합니다.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>말씀하신 내용을 텍스트로 변환해 가계부에 자동 입력하기 위해 음성 인식 권한이 필요합니다.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>영수증을 촬영해 금액과 내역을 자동으로 입력하기 위해 카메라 접근 권한이 필요합니다.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>사진 보관함에서 영수증 이미지를 불러오기 위해 접근 권한이 필요합니다.</string>
 </dict>
 </plist>
