@@ -78,7 +78,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>음성으로 지출과 수입을 빠르게 기록하기 위해 마이크 접근 권한이 필요합니다.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>말씀하신 내용을 텍스트로 변환해 가계부에 자동 입력하기 위해 음성 인식 권한이 필요합니다.</string>
+	<string>말씀하신 지출·수입 내역을 글자로 바꾸기 위해서만 기기 기본 음성 인식을 사용하며, 음성은 따로 저장되지 않습니다.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>영수증을 촬영해 금액과 내역을 자동으로 입력하기 위해 카메라 접근 권한이 필요합니다.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

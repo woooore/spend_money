@@ -2082,6 +2082,28 @@
   function startVoiceSession(onComplete) {
     if (activeVoice) { activeVoice.finish(true); return; }
     const nativeSpeech = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeSpeech;
+    if ((SR || nativeSpeech) && !localStorage.getItem('malkok.voiceNoticeAck.v1')) {
+      openModal(`<div style="text-align:center">
+        <div style="font-size:34px;margin-bottom:6px">🎤</div>
+        <h3 style="margin:0 0 8px">음성 입력 권한 안내</h3>
+        <p class="muted" style="margin:0 0 12px;text-align:left;line-height:1.55">
+          말씀하신 지출·수입 내역을 글자로 바꾸기 위해 <b>휴대폰 기본 음성인식(마이크)</b> 기능을 사용해요.<br><br>
+          • 이어서 뜨는 시스템 팝업에 <i>"음성 데이터가 Apple/Google로 전송..."</i> 안내가 나올 수 있으나, 이는 기기 기본 음성인식이 작동하기 위한 OS 표준 안내문이에요.<br>
+          • <b>말콕</b>은 사용자의 음성을 별도로 녹음·저장하거나 수집하지 않아요.
+        </p>
+        <div class="btns">
+          <button type="button" class="btn gray" id="vNoticeCancel">나중에</button>
+          <button type="button" class="btn" id="vNoticeOk">확인하고 시작하기</button>
+        </div>
+      </div>`, true);
+      $('#vNoticeCancel').onclick = closeModal;
+      $('#vNoticeOk').onclick = () => {
+        try { localStorage.setItem('malkok.voiceNoticeAck.v1', '1'); } catch (e) { }
+        closeModal();
+        startVoiceSession(onComplete);
+      };
+      return;
+    }
     const sheet = $('#voiceSheet');
     sheet.innerHTML = `<div class="vsheet">
       <div class="vhead">
