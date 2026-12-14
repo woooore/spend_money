@@ -1748,6 +1748,11 @@
     };
     $('#fSave').onclick = () => {
       const amt = moneyVal($('#fAmt')); if (!(amt > 0)) { $('#fAmt').focus(); return toast('금액을 입력해 주세요'); }
+      const dateVal = ($('#fDate').value || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal) || Number.isNaN(new Date(dateVal + 'T00:00:00').getTime())) {
+        $('#fDate').focus();
+        return toast('날짜를 선택해 주세요');
+      }
       const cardId = cardOf(selPay) ? selPay : null, payment = cardId ? 'card' : selPay;
       const isRec = isNew && $('#fRec') && $('#fRec').checked;
       if (isRec) {
