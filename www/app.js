@@ -1309,6 +1309,61 @@
     $('#modal').classList.remove('hidden');
   };
   $('#modal').onclick = e => { if (e.target.id === 'modal' && !$('#modal').classList.contains('centered')) closeModal(); };
+  // iOS 왼쪽 끝에서 오른쪽으로 스와이프(뒤로가기 제스처)로 모달·음성시트 닫기
+  (() => {
+    const bindEdgeBack = (wrapSel, boxSel, onClose) => {
+      const wrap = $(wrapSel);
+      if (!wrap) return;
+      let st = null;
+      wrap.addEventListener('touchstart', e => {
+        if (wrap.classList.contains('hidden')) return;
+        if (wrapSel === '#modal' && wrap.classList.contains('centered')) return;
+        const pt = e.touches && e.touches[0];
+        if (!pt || pt.clientX > 36) return;
+        st = { sx: pt.clientX, sy: pt.clientY, dx: 0, active: false };
+      }, { passive: true });
+      wrap.addEventListener('touchmove', e => {
+        if (!st) return;
+        const pt = e.touches && e.touches[0];
+        if (!pt) return;
+        const dx = pt.clientX - st.sx;
+        const dy = pt.clientY - st.sy;
+        if (!st.active) {
+          if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { st = null; return; }
+          if (dx > 12 && dx > Math.abs(dy) * 1.2) st.active = true;
+          else return;
+        }
+        st.dx = Math.max(0, dx);
+        if (e.cancelable) e.preventDefault();
+        const box = $(boxSel);
+        if (box) {
+          box.style.transition = 'none';
+          box.style.transform = `translate3d(${st.dx * 0.55}px, 0, 0)`;
+          box.style.opacity = String(Math.max(0.45, 1 - st.dx / 380));
+        }
+      }, { passive: false });
+      const endSwipe = () => {
+        if (!st) return;
+        const { active, dx } = st;
+        st = null;
+        const box = $(boxSel);
+        if (box) {
+          box.style.transition = 'transform .18s ease, opacity .18s ease';
+          box.style.transform = '';
+          box.style.opacity = '';
+          setTimeout(() => { if (box) box.style.transition = ''; }, 190);
+        }
+        if (active && dx > 72) {
+          haptic(10);
+          onClose();
+        }
+      };
+      wrap.addEventListener('touchend', endSwipe, { passive: true });
+      wrap.addEventListener('touchcancel', endSwipe, { passive: true });
+    };
+    bindEdgeBack('#modal', '#modalBox', closeModal);
+    bindEdgeBack('#voiceSheet', '.vsheet', () => $('#vCancel')?.click());
+  })();
 
   // 날짜에 n개월 더하기 (말일 보정)
   function addMonths(ymdStr, n) {
@@ -1756,7 +1811,8 @@
 
     if (isNew) {
       setTimeout(() => {
-        if (!t.amount) $('#fAmt')?.focus();
+        if (!t.amount && $('#fSent')) $('#fSent').focus();
+        else if (!t.amount) $('#fAmt')?.focus();
         else if (!t.memo) $('#fMemo')?.focus();
       }, 60);
     }
