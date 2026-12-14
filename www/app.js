@@ -3593,18 +3593,38 @@
       if (e.target.closest('input, textarea, select, button, .chips, a')) return;
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const pt = getPoint(e);
+      const touchTarget = e.type === 'touchstart' ? e.target : null;
       state = {
-        sx: pt.clientX, sy: pt.clientY, lastX: pt.clientX, startT: performance.now(), lastT: performance.now(), vx: 0,
+        sx: pt.clientX, sy: pt.clientY, lastX: pt.clientX, lastY: pt.clientY, startT: performance.now(), lastT: performance.now(), vx: 0,
         dragging: false, aborted: false, dir: 0, mode: tab === 'calendar' ? 'month' : 'tab',
-        savedTime: cur.getTime(), savedTab: tab, oldHtml: '', stageObj: null
+        savedTime: cur.getTime(), savedTab: tab, oldHtml: '', stageObj: null, touchTarget
       };
+      // iOS WebKit: render()로 innerHTML이 교체되어 touchstart 대상 노드가 DOM에서 분리돼도
+      // touchmove/touchend가 끊기지 않도록 대상 노드에 직접 리스너 바인딩
+      if (touchTarget && touchTarget !== mainEl) {
+        touchTarget.addEventListener('touchmove', moveTrack, { passive: false });
+        touchTarget.addEventListener('touchend', endTrack, { passive: true });
+        touchTarget.addEventListener('touchcancel', endTrack, { passive: true });
+      }
+    };
+
+    const detachTarget = st => {
+      if (st && st.touchTarget && st.touchTarget !== mainEl) {
+        st.touchTarget.removeEventListener('touchmove', moveTrack);
+        st.touchTarget.removeEventListener('touchend', endTrack);
+        st.touchTarget.removeEventListener('touchcancel', endTrack);
+      }
     };
 
     const moveTrack = e => {
-      if (!state || state.aborted) return;
+      if (!state || state.aborted || e.__trkHandled) return;
+      e.__trkHandled = true;
       const pt = getPoint(e);
+      if (!pt) return;
       const dx = pt.clientX - state.sx;
       const dy = pt.clientY - state.sy;
+      state.lastX = pt.clientX;
+      state.lastY = pt.clientY;
 
       if (!state.dragging) {
         if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { state.aborted = true; return; }
@@ -3638,14 +3658,14 @@
         if (e.cancelable) e.preventDefault();
         const now = performance.now();
         const dt = Math.max(1, now - state.lastT);
-        state.vx = (pt.clientX - state.lastX) / dt;
-        state.lastX = pt.clientX; state.lastT = now;
+        state.vx = (pt.clientX - (state.prevX ?? state.sx)) / dt;
+        state.prevX = pt.clientX; state.lastT = now;
 
         const w = Math.max(240, mainEl.clientWidth * 0.82);
         const rawP = (state.dir === 1 ? -dx : dx) / w;
         const p = Math.max(0, Math.min(0.98, rawP));
         state.progress = p;
-        // rAF 스로틀링으로 안드로이드 WebView 드래그 버벅임 제거 (초당 60프레임 고정)
+        // rAF 스로틀링으로 드래그 버벅임 제거 (초당 60프레임 고정)
         if (!state.rafPending) {
           state.rafPending = true;
           const stRef = state;
@@ -3664,19 +3684,42 @@
       }
     };
 
-    const endTrack = () => {
-      if (!state) return;
+    const endTrack = e => {
+      if (!state || (e && e.__trkHandled)) return;
+      if (e) e.__trkHandled = true;
       const st = state;
       state = null;
+      detachTarget(st);
       const wasDragging = st.dragging;
       st.dragging = false;
-      if (!wasDragging || !st.stageObj) return;
+
+      const pt = e ? getPoint(e) : null;
+      const endX = pt && typeof pt.clientX === 'number' ? pt.clientX : st.lastX;
+      const endY = pt && typeof pt.clientY === 'number' ? pt.clientY : st.lastY;
+      const finalDx = endX - st.sx;
+      const finalDy = endY - st.sy;
+
+      // 아주 빠르게 쓱 넘겨서 touchmove에서 dragging이 시작되기 전에 손가락을 뗀 경우도 처리
+      if (!wasDragging || !st.stageObj) {
+        if (!st.aborted && Math.abs(finalDx) >= 32 && Math.abs(finalDx) > Math.abs(finalDy) * 1.2) {
+          suppressClickUntil = performance.now() + 180;
+          const dir = finalDx < 0 ? 1 : -1;
+          if (st.mode === 'month') shiftMonth(dir);
+          else {
+            const nextTab = TAB_ORDER[TAB_ORDER.indexOf(st.savedTab) + dir];
+            if (nextTab) switchTab(nextTab);
+          }
+        }
+        return;
+      }
       suppressClickUntil = performance.now() + 180;
 
-      const p = st.progress || 0;
-      const overallVx = (st.lastX - st.sx) / Math.max(1, performance.now() - st.startT);
-      const flickCommit = (st.dir === 1 && (st.vx < -0.25 || overallVx < -0.20)) || (st.dir === -1 && (st.vx > 0.25 || overallVx > 0.20));
-      const shouldCommit = p >= 0.20 || (p >= 0.05 && flickCommit);
+      const w = Math.max(240, mainEl.clientWidth * 0.82);
+      const finalP = Math.max(0, Math.min(0.98, (st.dir === 1 ? -finalDx : finalDx) / w));
+      const p = Math.max(st.progress || 0, finalP);
+      const overallVx = finalDx / Math.max(1, performance.now() - st.startT);
+      const flickCommit = (st.dir === 1 && (st.vx < -0.18 || overallVx < -0.15)) || (st.dir === -1 && (st.vx > 0.18 || overallVx > 0.15));
+      const shouldCommit = p >= 0.16 || (Math.abs(finalDx) >= 28 && flickCommit);
 
       if (shouldCommit) {
         syncNavPill(false);
@@ -3684,7 +3727,7 @@
           const mt = $('#monthTitle');
           if (mt) { void mt.offsetWidth; mt.classList.add(st.dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
         }
-        const remMs = Math.max(120, Math.round((1 - p) * 260));
+        const remMs = Math.max(140, Math.round((1 - p) * 280));
         animateCurlProgress(st.stageObj, st.dir, p, 1, remMs, () => {
           destroyCurlStage();
           render();
