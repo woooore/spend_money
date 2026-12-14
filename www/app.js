@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION = 'v1213.1';
+  const APP_VERSION = 'v1214.6';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
   const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
@@ -615,6 +615,10 @@
     const el = $('#tab-calendar');
     const pr = periodRange(cur);
     const todayS = Parser.ymd(nowKST());
+    // 다른 달로 이동했을 때 이전 달에 선택돼 있던 날짜(selDay) 내역이 남지 않도록 현재 기간으로 자동 보정
+    if (!selDay || selDay < pr.start || selDay > pr.end) {
+      selDay = (todayS >= pr.start && todayS <= pr.end) ? todayS : pr.start;
+    }
     const byDay = {};
     periodTxs(cur).forEach(t => {
       const b = (byDay[t.date] ||= { i: 0, e: 0 });
