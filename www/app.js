@@ -150,6 +150,8 @@
     const t = S.settings.theme;
     document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
     document.documentElement.dataset.accent = S.settings.accent || 'rose';
+    const fs = Math.min(1.22, Math.max(0.9, Number(S.settings.fontScale) || 1));
+    document.documentElement.style.setProperty('--font-scale', fs);
   }
   applyTheme();
   S.customCats ||= []; S.keywords ||= {}; S.recurring ||= []; S.recurringSkips ||= []; S.favorites ||= []; S.seenNotifs ||= []; S.goals ||= []; S.settings ||= { salary: 0, budget: 0 }; S.settings.catBudgets ||= {};
@@ -1186,7 +1188,15 @@
         ['violet', '바이올렛', '#7c5cff'],
         ['amber', '웜 앰버', '#e07a24']
       ].map(([id, name, col]) => `<button type="button" class="accent-opt ${(S.settings.accent || 'rose') === id ? 'on' : ''}" data-ac="${id}"><i class="accent-dot" style="background:${col}"></i><span>${name}</span></button>`).join('')}</div>
-      <p class="muted" style="margin:8px 0 0">가족 연동 중에도 각자 원하는 색상으로 따로 쓸 수 있어요.</p></div>
+      <p class="muted" style="margin:8px 0 12px">가족 연동 중에도 각자 원하는 색상으로 따로 쓸 수 있어요.</p>
+      <h3 style="margin-top:4px">🔠 글자 크기</h3>
+      <div class="seg" id="fontScaleSeg">${[
+        ['0.9', '작게'],
+        ['1', '보통'],
+        ['1.12', '크게'],
+        ['1.22', '매우 크게']
+      ].map(([val, label]) => `<button type="button" data-fs="${val}" class="${Math.abs((Number(S.settings.fontScale) || 1) - Number(val)) < 0.02 ? 'on i' : ''}">${label}</button>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 0">화면이 깨지지 않는 범위(90%~122%) 안에서 글자 크기를 조절할 수 있어요.</p></div>
     <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div class="box"><h3>🎤 음성 입력 예시</h3>
       <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 20일 유튜브 프리미엄 14900원" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
@@ -1280,6 +1290,13 @@
       S.settings.accent = b.dataset.ac;
       applyTheme(); save(); renderSettings();
       toast('🎨 테마 색상을 변경했어요!');
+    };
+    $('#fontScaleSeg').onclick = e => {
+      const b = e.target.closest('[data-fs]'); if (!b) return;
+      haptic(10);
+      S.settings.fontScale = Math.min(1.22, Math.max(0.9, Number(b.dataset.fs) || 1));
+      applyTheme(); save(); renderSettings();
+      toast('🔠 글자 크기를 변경했어요!');
     };
     $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
   }
@@ -3129,8 +3146,9 @@
     navPill.style.width = w + 'px';
     navPill.style.transform = `translate3d(${x}px, 0, 0) scale(${scale})`;
   }
+  let isNavDragging = false;
   function syncNavPill(immediate = false) {
-    if (!navPill || !navEl) return;
+    if (!navPill || !navEl || isNavDragging) return;
     const btns = visibleNavBtns();
     const active = btns.find(b => b.dataset.tab === tab) || btns[0];
     if (!active) return;
@@ -3166,6 +3184,7 @@
       const pt = getPt(e);
       if (!navDrag.moved && Math.abs(pt.clientX - navDrag.sx) < 8) return;
       navDrag.moved = true;
+      isNavDragging = true;
       if (e.cancelable) e.preventDefault();
       const btns = navDrag.btns;
       const first = btns[0], last = btns[btns.length - 1];
@@ -3175,7 +3194,7 @@
       const clampedX = Math.max(minX, Math.min(maxX, relX - pillW / 2));
       setNavPillGeometry(clampedX, pillW, true, 1.06);
 
-      // 손가락 아래 탭 실시간 하이라이트 + 미세 진동
+      // 손가락이 지나가는 탭을 순서대로 실시간 전환 + 미세 진동
       let hit = btns[0];
       for (const b of btns) {
         if (relX >= b.offsetLeft && relX <= b.offsetLeft + b.offsetWidth) { hit = b; break; }
@@ -3184,12 +3203,14 @@
         navDrag.hoverTab = hit.dataset.tab;
         haptic(6);
         btns.forEach(b => b.classList.toggle('on', b === hit));
+        if (hit.dataset.tab !== tab) switchTab(hit.dataset.tab);
       }
     };
     const onNavUp = () => {
       if (!navDrag) return;
       const d = navDrag;
       navDrag = null;
+      isNavDragging = false;
       if (!d.moved) return;
       if (d.hoverTab && d.hoverTab !== tab) switchTab(d.hoverTab);
       else syncNavPill(false);
