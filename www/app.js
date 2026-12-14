@@ -1447,7 +1447,7 @@
 
       <div class="step-box" id="payStep"><label>결제수단</label><div class="chips" id="fPayChips" data-choice-group></div></div>
 
-      <label>날짜</label>
+      <label>날짜 <span id="fDateErr" style="color:var(--exp);font-size:12px;font-weight:600"></span></label>
       <div style="display:flex;gap:6px;align-items:center">
         <input id="fDate" type="date" value="${t.date}" style="flex:1">
         <button type="button" class="chip dquick" data-off="0" tabindex="-1">오늘</button>
@@ -1713,7 +1713,11 @@
         freeMonths = +b.dataset.fm; updateInst(false);
       };
       $('#fRate').oninput = () => updateInst(false);
-      $('#fDate').onchange = () => updateInst(true);
+      $('#fDate').onchange = () => {
+        if ($('#fDateErr')) $('#fDateErr').textContent = '';
+        $('#fDate').style.borderColor = '';
+        updateInst(true);
+      };
       $('#fFirstPay').onchange = () => updateInst(false);
       const runSentenceParse = () => {
         const val = $('#fSent').value.trim();
@@ -1750,8 +1754,12 @@
       const amt = moneyVal($('#fAmt')); if (!(amt > 0)) { $('#fAmt').focus(); return toast('금액을 입력해 주세요'); }
       const dateVal = ($('#fDate').value || '').trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal) || Number.isNaN(new Date(dateVal + 'T00:00:00').getTime())) {
-        $('#fDate').focus();
-        return toast('날짜를 선택해 주세요');
+        if ($('#fDateErr')) $('#fDateErr').textContent = '📅 날짜를 선택해 주세요';
+        $('#fDate').style.borderColor = 'var(--exp)';
+        $('#fDate').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast('📅 날짜를 선택해 주세요');
+        setTimeout(() => $('#fDate')?.focus(), 220);
+        return;
       }
       const cardId = cardOf(selPay) ? selPay : null, payment = cardId ? 'card' : selPay;
       const isRec = isNew && $('#fRec') && $('#fRec').checked;
