@@ -3631,6 +3631,7 @@
         render();
         const newTab = $('.tab.active');
         state.stageObj = createCurlStage(state.oldHtml, newTab ? newTab.innerHTML : '', dir, state.mode === 'month' ? 'curl' : 'slide');
+        if (state.stageObj) renderCurlFrame(state.stageObj, dir >= 0 ? 0 : 1, dir, 0);
       }
 
       if (state.dragging && state.stageObj) {
@@ -3667,7 +3668,9 @@
       if (!state) return;
       const st = state;
       state = null;
-      if (!st.dragging || !st.stageObj) return;
+      const wasDragging = st.dragging;
+      st.dragging = false;
+      if (!wasDragging || !st.stageObj) return;
       suppressClickUntil = performance.now() + 180;
 
       const p = st.progress || 0;

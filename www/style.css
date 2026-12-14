@@ -176,12 +176,12 @@ main input,main textarea,main select{user-select:text}
 .tab{display:none;padding:0 var(--s4) var(--s4)}
 .tab.active{display:block}
 
-.curl-stage{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden;background:var(--bg);contain:layout style paint}
-.curl-layer{position:absolute;top:0;left:0;right:0;padding:0 var(--s4) var(--s4);background:var(--bg);will-change:clip-path,opacity;contain:layout style paint}
+.curl-stage{position:absolute;inset:0;z-index:4;pointer-events:none;overflow:hidden;background:var(--bg)}
+.curl-layer{position:absolute;top:0;left:0;right:0;padding:0 var(--s4) var(--s4);background:var(--bg)}
 .curl-top{box-shadow:none}
-.curl-shadow{position:absolute;inset:0;will-change:clip-path,opacity;
+.curl-shadow{position:absolute;inset:0;
   background:linear-gradient(104deg,rgba(25,12,18,.2) 0%,rgba(25,12,18,.06) 50%,transparent 100%)}
-.curl-flap{position:absolute;inset:0;will-change:clip-path,opacity;
+.curl-flap{position:absolute;inset:0;
   background:linear-gradient(104deg,
     color-mix(in srgb,var(--surface) 18%,transparent) 0%,
     color-mix(in srgb,var(--surface) 88%,var(--line)) 50%,
