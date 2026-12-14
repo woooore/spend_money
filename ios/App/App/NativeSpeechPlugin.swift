@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import Capacitor
 import Speech
 import AVFoundation
@@ -10,7 +11,8 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "available", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise)
     ]
 
     private var speechRecognizer: SFSpeechRecognizer?
@@ -23,6 +25,18 @@ public class NativeSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func available(_ call: CAPPluginCall) {
         let rec = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR"))
         call.resolve(["available": rec?.isAvailable ?? false])
+    }
+
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    call.resolve(["opened": ok])
+                }
+            } else {
+                call.resolve(["opened": false])
+            }
+        }
     }
 
     @objc func start(_ call: CAPPluginCall) {

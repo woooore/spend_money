@@ -2114,6 +2114,9 @@
       <input id="vInput" enterkeyhint="done" placeholder="예: 어제 삼성이로 쿠팡 충전기 삼만원 샀어">
       <div class="vtimer"><i id="vBar"></i></div>
       <div class="vprev" id="vPrev">💬 말씀하시면 금액·날짜·카테고리·카드가 실시간으로 분석돼요</div>
+      <div id="vPermWrap" style="display:none;margin-top:8px">
+        <button type="button" class="btn" id="vOpenSettings" style="width:100%">⚙️ 아이폰 설정에서 마이크 · 음성인식 허용하기</button>
+      </div>
       <div class="btns" style="margin-top:10px">
         <button type="button" class="btn gray" id="vEdit">상세 수정</button>
         <button type="button" class="btn" id="vCommit">바로 등록 ↵</button>
@@ -2265,7 +2268,12 @@
       });
       nativeSpeech.start({ lang: 'ko-KR' }).catch(err => {
         const st = $('#vStatus');
-        if (st) st.textContent = (err && err.message) || '마이크를 시작할 수 없어요 · 아래 칸에 적어주세요';
+        const msg = (err && err.message) || '마이크를 시작할 수 없어요 · 아래 칸에 적어주세요';
+        if (st) st.textContent = msg;
+        if (nativeSpeech.openSettings && $('#vPermWrap')) {
+          $('#vPermWrap').style.display = 'block';
+          $('#vOpenSettings').onclick = () => nativeSpeech.openSettings().catch(() => { });
+        }
         $('#vWave')?.classList.add('paused');
         setTimeout(() => $('#vInput')?.focus(), 60);
       });
@@ -2293,6 +2301,10 @@
             : '음성·마이크 권한이 꺼져 있어요 · 아이폰 [설정 → 말콕]에서 마이크·음성 인식을 켜주세요')
           : '마이크 오류(' + e.error + ') · 아래 칸에 직접 입력할 수 있어요';
         if (st) st.textContent = msg;
+        if ((e.error === 'not-allowed' || e.error === 'service-not-allowed') && nativeSpeech && nativeSpeech.openSettings && $('#vPermWrap')) {
+          $('#vPermWrap').style.display = 'block';
+          $('#vOpenSettings').onclick = () => nativeSpeech.openSettings().catch(() => { });
+        }
         $('#vWave')?.classList.add('paused');
         setTimeout(() => $('#vInput')?.focus(), 60);
       };
