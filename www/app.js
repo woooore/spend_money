@@ -464,16 +464,20 @@
     return [...pinned, ...auto];
   }
 
-  // 🌟 굿 소비 N일차 계산 (충동소비 없음 + 예산 설정 시 고정비 제외 일일 생활비 이내)
+  // 🌟 굿 소비 기준 설정 & 통계 (일 / 주 / 월 단위 + 사용자 지정 한도)
+  function getGoodSpendConfig() {
+    const gs = (S.settings && S.settings.goodSpend) || {};
+    const unit = (gs.unit === 'week' || gs.unit === 'month') ? gs.unit : 'day';
+    const limit = Math.max(0, Number(gs.limit) || 0);
+    return { unit, limit };
+  }
+
   function computeGoodSpendStats(baseDate) {
+    const { unit, limit } = getGoodSpendConfig();
     const pr = periodRange(baseDate);
     const todayS = Parser.ymd(nowKST());
     const endCap = todayS < pr.end ? todayS : pr.end;
     const pTxs = periodTxs(baseDate).filter(t => t.type === 'expense');
-    const fixedTotal = pTxs.filter(t => t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
-    const totalDays = Math.max(1, Math.round((pr.endDate - pr.startDate) / 864e5) + 1);
-    const bud = +S.settings.budget || 0;
-    const dailyGoodLimit = bud > 0 ? Math.round(Math.max(0, bud - fixedTotal) / totalDays) : Infinity;
 
     const varByDay = {}, impByDay = {};
     pTxs.forEach(t => {
@@ -482,17 +486,129 @@
     });
 
     const goodMap = {};
+    if (unit === 'week') {
+      const weeks = [];
+      let curW = null;
+      if (endCap >= pr.start) {
+        const capDt = new Date(endCap + 'T00:00:00');
+        for (let dt = new Date(pr.startDate); dt <= capDt; dt.setDate(dt.getDate() + 1)) {
+          const ds = Parser.ymd(dt);
+          if (!curW || dt.getDay() === 0) {
+            curW = { days: [], spent: 0, imp: false };
+            weeks.push(curW);
+          }
+          curW.days.push(ds);
+          curW.spent += (varByDay[ds] || 0);
+          if (impByDay[ds]) curW.imp = true;
+        }
+      }
+      let goodCount = 0, streak = 0;
+      weeks.forEach(w => {
+        const ok = !w.imp && (limit === 0 || w.spent <= limit);
+        if (ok) {
+          goodCount++;
+          streak++;
+          w.days.forEach(ds => { goodMap[ds] = true; });
+        } else {
+          streak = 0;
+        }
+      });
+      const lastW = weeks[weeks.length - 1];
+      const todayGood = !!(lastW && !lastW.imp && (limit === 0 || lastW.spent <= limit));
+      const curSpent = lastW ? lastW.spent : 0;
+      return { unit, limit, goodMap, goodCount, streak, curSpent, todayGood };
+    }
+
+    if (unit === 'month') {
+      const mf = resolveMemberFilter();
+      const baseDt = new Date(baseDate.getFullYear(), baseDate.getMonth(), 1);
+      const months = [];
+      for (let i = 11; i >= 0; i--) {
+        const md = new Date(baseDt.getFullYear(), baseDt.getMonth() - i, 1);
+        const mPr = periodRange(md);
+        const mEndCap = todayS < mPr.end ? todayS : mPr.end;
+        if (mEndCap < mPr.start) continue;
+        const mTxs = S.txs.filter(t => t.type === 'expense' && t.date >= mPr.start && t.date <= mEndCap && (mf === 'all' || t.memberId === mf));
+        if (i > 0 && !mTxs.length && !months.length) continue;
+        const spent = mTxs.filter(t => !t.recurringId).reduce((a, t) => a + effectiveAmount(t), 0);
+        const imp = mTxs.some(t => t.mood === 'impulse');
+        months.push({ ok: !imp && (limit === 0 || spent <= limit), spent, isCur: i === 0 });
+      }
+      let streak = 0;
+      months.forEach(m => { if (m.ok) streak++; else streak = 0; });
+      const curM = months[months.length - 1] || { ok: true, spent: 0 };
+      if (curM.ok && endCap >= pr.start) {
+        const capDt = new Date(endCap + 'T00:00:00');
+        for (let dt = new Date(pr.startDate); dt <= capDt; dt.setDate(dt.getDate() + 1)) {
+          goodMap[Parser.ymd(dt)] = true;
+        }
+      }
+      return { unit, limit, goodMap, goodCount: curM.ok ? 1 : 0, streak, curSpent: curM.spent, todayGood: !!curM.ok };
+    }
+
+    // unit === 'day'
     let goodCount = 0, streak = 0;
     if (endCap >= pr.start) {
       const capDt = new Date(endCap + 'T00:00:00');
       for (let dt = new Date(pr.startDate); dt <= capDt; dt.setDate(dt.getDate() + 1)) {
         const ds = Parser.ymd(dt);
-        const ok = !impByDay[ds] && (varByDay[ds] || 0) <= dailyGoodLimit;
+        const ok = !impByDay[ds] && (limit === 0 || (varByDay[ds] || 0) <= limit);
         if (ok) { goodMap[ds] = true; goodCount++; streak++; }
         else { streak = 0; }
       }
     }
-    return { goodMap, goodCount, streak, dailyGoodLimit, todayGood: !!goodMap[endCap] };
+    const curSpent = varByDay[endCap] || 0;
+    return { unit, limit, goodMap, goodCount, streak, curSpent, todayGood: !!goodMap[endCap] };
+  }
+
+  function openGoodSpendModal() {
+    const cfg = getGoodSpendConfig();
+    let selUnit = cfg.unit;
+    const presetsByUnit = {
+      day: [['1만원', 10000], ['2만원', 20000], ['3만원', 30000], ['제한없음', 0]],
+      week: [['5만원', 50000], ['10만원', 100000], ['15만원', 150000], ['제한없음', 0]],
+      month: [['30만원', 300000], ['50만원', 500000], ['100만원', 1000000], ['제한없음', 0]]
+    };
+    const unitDesc = { day: '하루 변동지출 한도 (예: 일 20,000원 이하)', week: '일주일(일~토) 변동지출 한도 (예: 주 100,000원 이하)', month: '한 달 변동지출 한도 (예: 월 500,000원 이하)' };
+    openModal(`<h3 style="margin-top:0">🌟 굿 소비 기준 설정</h3>
+      <p class="muted" style="margin:0 0 10px">내가 정한 단위와 금액 이하로 쓰고 충동소비(😅 아까움)가 없으면 굿 소비로 기록돼요.</p>
+      <label>기준 단위</label>
+      <div class="seg" id="gsUnitSeg">
+        <button type="button" data-u="day" class="${selUnit === 'day' ? 'on i' : ''}">일 단위 (N일차)</button>
+        <button type="button" data-u="week" class="${selUnit === 'week' ? 'on i' : ''}">주 단위 (N주차)</button>
+        <button type="button" data-u="month" class="${selUnit === 'month' ? 'on i' : ''}">월 단위 (N달차)</button>
+      </div>
+      <label id="gsDesc" style="margin-top:12px">${unitDesc[selUnit]}</label>
+      <div class="amt-box"><input id="gsLimit" type="text" inputmode="numeric" autocomplete="off" placeholder="0 (금액 제한 없음)" value="${cfg.limit > 0 ? cfg.limit.toLocaleString() : ''}"><span class="unit">원 이하</span></div>
+      <div class="chips" id="gsPresets" style="margin-top:8px"></div>
+      <div class="btns" style="margin-top:16px">
+        <button type="button" class="btn gray" id="gsCancel">취소</button>
+        <button type="button" class="btn" id="gsSave">저장</button>
+      </div>`);
+    const renderPresets = () => {
+      $('#gsDesc').textContent = unitDesc[selUnit];
+      $('#gsPresets').innerHTML = presetsByUnit[selUnit].map(([lb, v]) => `<button type="button" class="chip" data-v="${v}">${lb}</button>`).join('');
+      $('#gsPresets').onclick = e => {
+        const b = e.target.closest('[data-v]'); if (!b) return;
+        const v = +b.dataset.v;
+        $('#gsLimit').value = v > 0 ? v.toLocaleString() : '';
+      };
+    };
+    bindMoneyInput($('#gsLimit'));
+    renderPresets();
+    $('#gsUnitSeg').onclick = e => {
+      const b = e.target.closest('[data-u]'); if (!b) return;
+      selUnit = b.dataset.u;
+      document.querySelectorAll('#gsUnitSeg button').forEach(x => x.classList.toggle('on', x === b) || x.classList.toggle('i', x === b));
+      renderPresets();
+    };
+    $('#gsCancel').onclick = closeModal;
+    $('#gsSave').onclick = () => {
+      const lim = moneyVal($('#gsLimit'));
+      S.settings.goodSpend = { unit: selUnit, limit: Math.max(0, lim || 0) };
+      save(); closeModal(); render();
+      toast('🌟 굿 소비 기준이 저장됐어요!');
+    };
   }
 
   function renderCalendar() {
@@ -507,12 +623,28 @@
     });
     const gs = computeGoodSpendStats(cur);
 
-    // 🌟 굿 소비 N일차 배너 + ⚡ 1초 원터치 즐겨찾기 바
+    // 🌟 굿 소비 배너 (일/주/월 사용자 기준) + ⚡ 1초 원터치 즐겨찾기 바
     const favs = getQuickFavorites();
+    const unitTitle = gs.unit === 'week'
+      ? (gs.streak > 0 ? `🌟 굿 소비 연속 <span class="inc">${gs.streak}주차</span>!` : '🌱 이번 주 굿 소비 1주차 도전!')
+      : gs.unit === 'month'
+        ? (gs.streak > 0 ? `🌟 굿 소비 연속 <span class="inc">${gs.streak}달차</span>!` : '🌱 이번 달 굿 소비 0달차 (1달차 도전!)')
+        : (gs.streak > 0 ? `🌟 굿 소비 연속 <span class="inc">${gs.streak}일차</span>!` : '🌱 오늘부터 굿 소비 1일차 시작!');
+    const limitTxt = gs.limit > 0
+      ? `${gs.unit === 'week' ? '주' : gs.unit === 'month' ? '월' : '일'} ${won(gs.limit)} 이하`
+      : '충동소비 없음';
+    const unitSub = gs.unit === 'week'
+      ? `이번 달 ${gs.goodCount}주 성공 · ${limitTxt} (이번 주 ${won(gs.curSpent)} 사용)`
+      : gs.unit === 'month'
+        ? `${limitTxt} · 이번 달 ${won(gs.curSpent)} 사용`
+        : `이번 달 굿 소비 ${gs.goodCount}일 · ${limitTxt}`;
     let h = `<div class="box" style="padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <div><div style="font-size:14px;font-weight:700">${gs.streak > 0 ? `🌟 굿 소비 연속 <span class="inc">${gs.streak}일차</span>!` : '🌱 오늘부터 굿 소비 1일차 시작!'}</div>
-        <small class="muted">이번 달 굿 소비 ${gs.goodCount}일 · 충동소비 없음${gs.dailyGoodLimit < Infinity ? ` · 일 ${won(gs.dailyGoodLimit)} 이내` : ''}</small></div>
-      <span class="badge" style="font-size:12px;padding:4px 8px">${gs.todayGood ? '👍 진행중' : '💪 화이팅'}</span>
+      <div style="min-width:0"><div style="font-size:14px;font-weight:700">${unitTitle}</div>
+        <small class="muted">${unitSub}</small></div>
+      <div style="display:flex;align-items:center;gap:6px;flex:none">
+        <span class="badge" style="font-size:12px;padding:4px 8px">${gs.todayGood ? '👍 진행중' : '💪 화이팅'}</span>
+        <button type="button" class="chip" id="goodSpendCfgBtn" style="padding:4px 8px;font-size:12px">⚙️ 기준</button>
+      </div>
     </div>
     <div class="box" style="padding:10px 12px;margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
@@ -541,6 +673,7 @@
     h += `<div class="box" style="margin-top:12px"><h3>${selDay} 내역</h3>${list.length ? list.map(txRow).join('') : '<div class="empty">내역이 없어요</div>'}</div>`;
     el.innerHTML = h;
     el.querySelectorAll('.day').forEach(e => e.onclick = () => { selDay = e.dataset.d; renderCalendar(); });
+    if ($('#goodSpendCfgBtn')) $('#goodSpendCfgBtn').onclick = openGoodSpendModal;
     $('#manageFavBtn').onclick = openFavoritesModal;
     $('#favChips').onclick = e => {
       const b = e.target.closest('[data-fi]'); if (!b) return;
@@ -3296,10 +3429,16 @@
   // ---------- 대각선 종이 말림(Page Curl) & 실시간 손가락 슬라이드 전환 ----------
   const TAB_ORDER = ['calendar', 'list', 'stats', 'manage', 'settings'];
   let curlAnimId = null;
+  let pendingCurlRollback = null;
 
   function destroyCurlStage() {
     cancelAnimationFrame(curlAnimId);
     curlAnimId = null;
+    if (pendingCurlRollback) {
+      const rb = pendingCurlRollback;
+      pendingCurlRollback = null;
+      rb();
+    }
     document.querySelectorAll('main > .curl-stage').forEach(el => el.remove());
     document.querySelectorAll('.tab').forEach(el => { el.style.visibility = ''; });
     $('#monthTitle')?.classList.remove('hdr-flip-next', 'hdr-flip-prev');
@@ -3455,7 +3594,7 @@
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
       const pt = getPoint(e);
       state = {
-        sx: pt.clientX, sy: pt.clientY, lastX: pt.clientX, lastT: performance.now(), vx: 0,
+        sx: pt.clientX, sy: pt.clientY, lastX: pt.clientX, startT: performance.now(), lastT: performance.now(), vx: 0,
         dragging: false, aborted: false, dir: 0, mode: tab === 'calendar' ? 'month' : 'tab',
         savedTime: cur.getTime(), savedTab: tab, oldHtml: '', stageObj: null
       };
@@ -3484,8 +3623,8 @@
 
         // 목표 달/탭을 아래에 미리 렌더링
         if (state.mode === 'month') {
-          cur = new Date(state.savedTime);
-          cur.setMonth(cur.getMonth() + dir);
+          const base = new Date(state.savedTime);
+          cur = new Date(base.getFullYear(), base.getMonth() + dir, 1);
         } else {
           tab = TAB_ORDER[TAB_ORDER.indexOf(state.savedTab) + dir];
         }
@@ -3532,8 +3671,9 @@
       suppressClickUntil = performance.now() + 180;
 
       const p = st.progress || 0;
-      const flickCommit = (st.dir === 1 && st.vx < -0.35) || (st.dir === -1 && st.vx > 0.35);
-      const shouldCommit = p >= 0.28 || (p >= 0.08 && flickCommit);
+      const overallVx = (st.lastX - st.sx) / Math.max(1, performance.now() - st.startT);
+      const flickCommit = (st.dir === 1 && (st.vx < -0.25 || overallVx < -0.20)) || (st.dir === -1 && (st.vx > 0.25 || overallVx > 0.20));
+      const shouldCommit = p >= 0.20 || (p >= 0.05 && flickCommit);
 
       if (shouldCommit) {
         syncNavPill(false);
@@ -3541,12 +3681,21 @@
           const mt = $('#monthTitle');
           if (mt) { void mt.offsetWidth; mt.classList.add(st.dir >= 0 ? 'hdr-flip-next' : 'hdr-flip-prev'); }
         }
-        const remMs = Math.max(140, Math.round((1 - p) * 300));
-        animateCurlProgress(st.stageObj, st.dir, p, 1, remMs, destroyCurlStage);
+        const remMs = Math.max(120, Math.round((1 - p) * 260));
+        animateCurlProgress(st.stageObj, st.dir, p, 1, remMs, () => {
+          destroyCurlStage();
+          render();
+          syncNavPill(false);
+        });
       } else {
         // 중간에서 놓거나 되돌리면 다시 원래 페이지로 부드럽게 펴짐
-        const backMs = Math.max(130, Math.round(p * 260));
+        pendingCurlRollback = () => {
+          cur = new Date(st.savedTime);
+          tab = st.savedTab;
+        };
+        const backMs = Math.max(120, Math.round(p * 240));
         animateCurlProgress(st.stageObj, st.dir, p, 0, backMs, () => {
+          pendingCurlRollback = null;
           cur = new Date(st.savedTime);
           tab = st.savedTab;
           destroyCurlStage();
