@@ -2288,9 +2288,9 @@
         if (e.error === 'no-speech' || e.error === 'aborted') return;
         const st = $('#vStatus');
         const msg = (e.error === 'not-allowed' || e.error === 'service-not-allowed')
-          ? (location.protocol !== 'https:'
+          ? ((location.protocol !== 'https:' && location.protocol !== 'capacitor:')
             ? '웹(HTTP)에서는 마이크가 제한돼요 · 아래 칸을 눌러 자판 마이크(🎤)로 입력해 주세요'
-            : '마이크 권한이 거부됐어요 · 설정에서 마이크를 허용하거나 아래 칸에 직접 입력해 주세요')
+            : '음성·마이크 권한이 꺼져 있어요 · 아이폰 [설정 → 말콕]에서 마이크·음성 인식을 켜주세요')
           : '마이크 오류(' + e.error + ') · 아래 칸에 직접 입력할 수 있어요';
         if (st) st.textContent = msg;
         $('#vWave')?.classList.add('paused');
