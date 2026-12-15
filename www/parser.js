@@ -422,9 +422,11 @@
     let splitCount = 0;
     let explicitMyShare = 0;
     let reimbursed = 0;
-    const splitM = work.match(/(\d{1,2})\s*(?:명(?:이서|에서|이)?\s*(?:엔빵|더치페이|나눠\s*냈?|분할)|빵)(?:했어(?:요)?|하고|함|했음)?|(?:엔빵|더치페이)\s*(\d{1,2})\s*명?(?:했어(?:요)?|하고|함)?/);
+    const korPeople = { '두': 2, '세': 3, '네': 4, '다섯': 5, '여섯': 6, '일곱': 7, '여덟': 8, '아홉': 9, '열': 10 };
+    const splitM = work.match(/(\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:명(?:이서|에서|이)?\s*(?:엔빵|더치페이|나눠\s*냈?|분할)|빵)(?:\s*(?:할\s*거야|할\s*게|하자|해(?:요)?|했어(?:요)?|하고|함|했음))?|(?:엔빵|더치페이)\s*(\d{1,2}|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*명?(?:\s*(?:할\s*거야|할\s*게|하자|해(?:요)?|했어(?:요)?|하고|함|했음))?/);
     if (splitM) {
-      const cnt = +(splitM[1] || splitM[2] || 0);
+      const rawCnt = splitM[1] || splitM[2] || '';
+      const cnt = korPeople[rawCnt] || (+rawCnt || 0);
       if (cnt >= 2 && cnt <= 30) {
         splitCount = cnt;
         work = work.replace(splitM[0], ' ');
@@ -446,7 +448,7 @@
         work = work.replace(reimbM[0], ' ');
       }
     }
-    work = work.replace(/엔빵(?:했어(?:요)?|하고|함)?|더치페이(?:했어(?:요)?|하고|함)?/g, ' ');
+    work = work.replace(/(?:엔빵|더치페이)(?:\s*(?:할\s*거야|할\s*게|하자|해(?:요)?|했어(?:요)?|하고|함|했음))?/g, ' ');
 
     // 금액 추출
     let { amount, matched } = extractAmount(work);
