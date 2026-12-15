@@ -2572,15 +2572,40 @@
           defaultCardId: (S.cards.find(c => c.isDefault) || {}).id,
           keywords: S.keywords
         });
-        haptic(20);
         if (r.batch && r.batch.length) {
+          haptic(20);
           toast(`📱 오프라인 인식으로 ${r.batch.length}건을 읽어왔어요 ✨`);
           return openBatchForm(r.batch, '📱 기기 내장 온디바이스 OCR (오프라인)');
         }
-        toast(r.ok ? '영수증을 읽어왔어요! 확인 후 저장해 주세요 ✨' : '금액을 못 찾았어요. 직접 입력해 주세요');
+        if (r.ok) {
+          haptic(20);
+          toast('📱 오프라인으로 영수증을 읽어왔어요! 확인 후 저장해 주세요 ✨');
+          return openForm(null, r);
+        }
+        // 오프라인 인식에서 금액을 못 찾았고 인터넷이 연결돼 있으면 서버 AI로 2차 분석 시도
+        if (navigator.onLine && getServerUrl()) {
+          try {
+            toast('🤖 온라인 AI로 정밀 재분석 중...', 0);
+            const blob = await fetch(`data:${mimeType || 'image/jpeg'};base64,${b64}`).then(res => res.blob());
+            const items = await analyzeWithServer(blob);
+            if (items && items.length) {
+              haptic(20);
+              if (items.length >= 2) {
+                toast(`🤖 ${items.length}건을 읽어왔어요 ✨`);
+                return openBatchForm(items, '🤖 서버 AI 영수증 분석');
+              }
+              toast('🤖 영수증을 읽어왔어요 ✨');
+              return openForm(null, items[0]);
+            }
+          } catch (e) { }
+        }
+        toast('금액을 못 찾았어요. 직접 입력해 주세요');
         return openForm(null, r);
       } catch (err) {
-        toast('내장 OCR 오류: ' + (err.message || err));
+        if (!navigator.onLine) {
+          toast('오프라인 OCR 오류: ' + (err.message || err));
+          return openForm(null, null);
+        }
       }
     }
     const blob = await fetch(`data:${mimeType || 'image/jpeg'};base64,${b64}`).then(r => r.blob());
