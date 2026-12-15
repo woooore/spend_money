@@ -237,15 +237,36 @@
     return c || null;
   }
 
-  // 문장에서 가장 먼저 등장하는 금액 추출 (좌→우 순서 보장 + 동일 시작점일 때 가장 긴 표현 우선)
+  // 문장에서 가장 먼저 등장하는 금액 추출 (좌→우 순서 보장 + 동일 시작점일 때 가장 긴 표현 우선 + 외화 지원)
   function extractAmount(work) {
     const cands = [];
-    const add = (m, amount, matched, prio) => {
+    const add = (m, amount, matched, prio, currency) => {
       if (!m || !(amount > 0) || !matched) return;
       const idx = m.index + m[0].indexOf(matched);
-      cands.push({ amount, matched, idx, len: matched.length, prio });
+      cands.push({ amount, matched, idx, len: matched.length, prio, currency: currency || '' });
+    };
+    const normFx = raw => {
+      if (!raw) return '';
+      if (raw === '달러' || raw === '$') return '달러';
+      if (raw === '불') return '불';
+      if (raw === '엔' || raw === '엔화' || raw === '¥') return '엔';
+      if (raw === '위안' || raw === '위안화') return '위안';
+      if (raw === '유로' || raw === '€') return '유로';
+      return '';
     };
     let m;
+    // 0) 외화 금액: "25달러", "4.5불", "1,200엔화", "50위안", "10유로", "$25", "오불", "이십오달러"
+    if ((m = work.match(/([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(달러|불|엔화|엔|위안화|위안|유로)/))) {
+      const val = parseFloat(m[1].replace(/,/g, ''));
+      add(m, val, m[0], 0, normFx(m[2]));
+    }
+    if ((m = work.match(/(\$|¥|€)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)/))) {
+      const val = parseFloat(m[2].replace(/,/g, ''));
+      add(m, val, m[0], 0, normFx(m[1]));
+    }
+    if ((m = work.match(/(?:^|[^가-힣0-9])([일이삼사오육칠팔구십백천만]+)\s*(달러|불|엔화|엔|위안화|위안|유로)/))) {
+      add(m, koreanToNumber(m[1]), m[1] + m[2], 0, normFx(m[2]));
+    }
     // 1) 소수점 단위: "3.5만원", "1.2억", "3.5만"
     if ((m = work.match(/(\d+\.\d+\s*(?:억|만|천))\s*원?/))) {
       add(m, koreanToNumber(m[1]), m[0], 1);
@@ -276,9 +297,9 @@
     if ((m = work.match(/(?:^|\s)([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{1,5}0)(?=\s|$)/))) {
       add(m, parseInt(m[1].replace(/,/g, ''), 10), m[1], 7);
     }
-    if (!cands.length) return { amount: 0, matched: '' };
+    if (!cands.length) return { amount: 0, matched: '', currency: '' };
     cands.sort((a, b) => (a.idx - b.idx) || (b.len - a.len) || (a.prio - b.prio));
-    return { amount: cands[0].amount, matched: cands[0].matched };
+    return { amount: cands[0].amount, matched: cands[0].matched, currency: cands[0].currency || '' };
   }
 
   /**
@@ -450,8 +471,8 @@
     }
     work = work.replace(/(?:엔빵|더치페이)(?:\s*(?:할\s*거야|할\s*게|하자|해(?:요)?|했어(?:요)?|하고|함|했음))?/g, ' ');
 
-    // 금액 추출
-    let { amount, matched } = extractAmount(work);
+    // 금액 추출 (원화 또는 외화)
+    let { amount, matched, currency } = extractAmount(work);
     if (matched) work = work.replace(matched, ' ');
 
     // 사용자 지정 키워드가 있으면 최우선 (카테고리 종류도 따라감)
@@ -503,7 +524,7 @@
       else if (splitCount >= 2) myShare = Math.round(amount / splitCount);
     }
     return {
-      type, amount, date, category, memo,
+      type, amount, currency: currency || undefined, date, category, memo,
       installment: type === 'expense' ? installment : 1,
       interestFree,
       interestMode: (type === 'expense' && installment > 1) ? interestMode : 'free',

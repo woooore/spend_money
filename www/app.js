@@ -31,6 +31,8 @@
   }
   const incomeCatNames = () => [...BUILTIN_INC, ...(S.customCats || []).filter(c => c.type === 'income').map(c => c.name)];
   const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+  const fmtTxAmt = (n, cur) => cur ? (Number(n).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + cur) : won(n);
+  const krwAmount = t => t.currency ? 0 : effectiveAmount(t);
   const uid = () => Math.random().toString(36).slice(2, 10);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const moneyVal = el => el ? (parseInt(String(el.value || '').replace(/[^0-9]/g, ''), 10) || 0) : 0;
@@ -360,13 +362,13 @@
     const pr = periodRange(cur);
     $('#monthTitle').innerHTML = `${cur.getFullYear()}년 ${cur.getMonth() + 1}월${getStartDay() > 1 ? `<div style="font-size:11px;font-weight:500;color:var(--mut);margin-top:2px">${pr.label}</div>` : ''}`;
     const txs = periodTxs(cur);
-    const inc = txs.filter(t => t.type === 'income').reduce((a, t) => a + t.amount, 0);
-    const exp = txs.filter(t => t.type === 'expense').reduce((a, t) => a + effectiveAmount(t), 0);
+    const inc = txs.filter(t => t.type === 'income' && !t.currency).reduce((a, t) => a + t.amount, 0);
+    const exp = txs.filter(t => t.type === 'expense').reduce((a, t) => a + krwAmount(t), 0);
     // 전체 모드일 때 하단에 구성원별 지출 요약 칩 표시 (클릭 시 해당 구성원 탭으로 즉시 이동)
     let sumMemHtml = '';
     if (fMems.length >= 2 && activeMf === 'all') {
       const chips = fMems.map(m => {
-        const mExp = txs.filter(t => t.type === 'expense' && t.memberId === m.userId).reduce((a, t) => a + effectiveAmount(t), 0);
+        const mExp = txs.filter(t => t.type === 'expense' && t.memberId === m.userId).reduce((a, t) => a + krwAmount(t), 0);
         return `<span class="sum-m" data-sum-fm="${esc(m.userId)}">${esc(m.emoji || '👤')} ${esc(m.displayName)} <b class="exp" style="font-size:12px">-${won(mExp)}</b></span>`;
       }).join('');
       sumMemHtml = `<div class="sum-members">${chips}</div>`;
@@ -440,10 +442,10 @@
     const splitBadge = isSplit ? `<span class="badge" style="margin-left:0;margin-right:4px">🤝${t.splitCount ? t.splitCount + '빵' : '정산'}</span>` : '';
     const moodBadge = t.mood === 'impulse' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--exp)">😅아까움</span>' : (t.mood === 'good' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--inc)">👍잘씀</span>' : '');
     const memBadge = (getFamilyMembers().length >= 2 && t.memberName) ? `<span class="badge" style="margin-left:0;margin-right:4px">${esc(t.memberEmoji || '👤')}${esc(t.memberName)}</span>` : '';
-    const splitSub = isSplit ? ` · 결제 ${won(t.amount)}` : '';
+    const splitSub = isSplit ? ` · 결제 ${fmtTxAmt(t.amount, t.currency)}` : '';
     return `<div class="tx" data-id="${t.id}"><div class="ic">${ICON[t.category] || '💸'}</div>
       <div class="mid"><div>${memBadge}${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${moodBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
-      <div class="amt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${won(eff)}</div></div>`;
+      <div class="amt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${fmtTxAmt(eff, t.currency)}</div></div>`;
   }
   function bindTx(root) { root.querySelectorAll('.tx').forEach(e => e.onclick = () => openForm(S.txs.find(t => t.id === e.dataset.id))); }
 
@@ -621,8 +623,10 @@
     }
     const byDay = {};
     periodTxs(cur).forEach(t => {
-      const b = (byDay[t.date] ||= { i: 0, e: 0 });
-      if (t.type === 'income') b.i += t.amount;
+      const b = (byDay[t.date] ||= { i: 0, e: 0, fx: [] });
+      if (t.currency) {
+        b.fx.push({ sign: t.type === 'income' ? '+' : '-', txt: fmtTxAmt(effectiveAmount(t), t.currency), type: t.type });
+      } else if (t.type === 'income') b.i += t.amount;
       else b.e += effectiveAmount(t);
     });
     const gs = computeGoodSpendStats(cur);
@@ -669,7 +673,8 @@
       const ds = Parser.ymd(dt), d = dt.getDate(), w = dt.getDay(), b = byDay[ds];
       const lbl = (getStartDay() > 1 && (d === 1 || ds === pr.start)) ? `${dt.getMonth() + 1}/${d}` : String(d);
       const star = gs.goodMap[ds] ? '<span style="font-size:9px;margin-left:2px" title="굿 소비">🌟</span>' : '';
-      h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}${star}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}</div>`;
+      const fxHtml = b?.fx?.length ? b.fx.slice(0, 2).map(x => `<div class="${x.type === 'income' ? 'i' : 'e'}">${x.sign}${x.txt}</div>`).join('') : '';
+      h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}${star}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}${fxHtml}</div>`;
     }
     h += '</div>';
     const mf = resolveMemberFilter();
@@ -1573,7 +1578,7 @@
       <div class="seg" id="fTypeSeg" style="margin-top:12px"><button type="button" class="e" data-t="expense">지출</button><button type="button" class="i" data-t="income">수입</button></div>
 
       <label>금액 ${isNew ? '<span class="muted">(엔터 누르면 다음 칸으로 이동)</span>' : ''}</label>
-      <div class="amt-box"><input id="fAmt" type="text" inputmode="numeric" autocomplete="off" placeholder="0" value="${fmtMoney(t.amount)}"><span class="unit">원</span></div>
+      <div class="amt-box"><input id="fAmt" type="text" inputmode="decimal" autocomplete="off" placeholder="0" value="${t.currency ? (t.amount || '') : fmtMoney(t.amount)}"><select id="fCur" style="width:auto;border:0;background:transparent;font-weight:700;padding:4px 6px;color:var(--txt)">${[['', '원'], ['달러', '달러'], ['불', '불'], ['엔', '엔'], ['위안', '위안'], ['유로', '유로']].map(([v, lb]) => `<option value="${v}" ${(t.currency || '') === v ? 'selected' : ''}>${lb}</option>`).join('')}</select></div>
       <div class="chips" id="fQuickAmt">${[['+1천', 1000], ['+5천', 5000], ['+1만', 10000], ['+5만', 50000], ['+10만', 100000], ['초기화', 0]].map(([lb, v]) => `<button type="button" class="chip" data-add="${v}" tabindex="-1">${lb}</button>`).join('')}</div>
 
       <label>내용 (메모)</label>
@@ -1888,7 +1893,10 @@
       save(); closeModal(); render();
     };
     $('#fSave').onclick = () => {
-      const amt = moneyVal($('#fAmt')); if (!(amt > 0)) { $('#fAmt').focus(); return toast('금액을 입력해 주세요'); }
+      const curUnit = $('#fCur') ? $('#fCur').value : '';
+      const rawAmt = $('#fAmt').value.replace(/,/g, '').trim();
+      const amt = curUnit ? (parseFloat(rawAmt) || 0) : moneyVal($('#fAmt'));
+      if (!(amt > 0)) { $('#fAmt').focus(); return toast('금액을 입력해 주세요'); }
       const dateVal = ($('#fDate').value || '').trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dateVal) || Number.isNaN(new Date(dateVal + 'T00:00:00').getTime())) {
         if ($('#fDateErr')) $('#fDateErr').textContent = '📅 날짜를 선택해 주세요';
@@ -1939,7 +1947,8 @@
         const myShare = (msVal > 0 && msVal < amt) ? msVal : undefined;
         const splitCount = (myShare != null && selSplit >= 2) ? selSplit : undefined;
         const mood = (type === 'expense' && selMood) ? selMood : undefined;
-        Object.assign(t, { type, amount: amt, date: $('#fDate').value, category: selCat, memo: $('#fMemo').value.trim() || selCat, cardId, payment, myShare, splitCount, mood });
+        Object.assign(t, { type, amount: amt, currency: curUnit || undefined, date: $('#fDate').value, category: selCat, memo: $('#fMemo').value.trim() || selCat, cardId, payment, myShare, splitCount, mood });
+        if (!curUnit) delete t.currency;
         if (myShare == null) { delete t.myShare; delete t.splitCount; }
         if (!mood) delete t.mood;
         if (isNew) { stampMember(t); S.txs.push(t); }
@@ -2151,7 +2160,7 @@
           instStr = ` · <b>${p.installment}개월무이자</b>`;
         }
       }
-      return `<b>${p.date.slice(5)}</b> · ${ICON[p.category] || '🏷️'} <b>${esc(p.category)}</b>${cardStr ? ' · ' + cardStr : ''}${recStr}${splitStr}${moodStr}${instStr} · <b class="${p.type === 'income' ? 'inc' : 'exp'}">${p.type === 'income' ? '+' : '-'}${won(p.amount)}</b> · "${esc(p.memo)}"`;
+      return `<b>${p.date.slice(5)}</b> · ${ICON[p.category] || '🏷️'} <b>${esc(p.category)}</b>${cardStr ? ' · ' + cardStr : ''}${recStr}${splitStr}${moodStr}${instStr} · <b class="${p.type === 'income' ? 'inc' : 'exp'}">${p.type === 'income' ? '+' : '-'}${fmtTxAmt(p.amount, p.currency)}</b> · "${esc(p.memo)}"`;
     }
 
     function updatePreview(txt) {
@@ -2396,7 +2405,8 @@
         addedGroups.push(gid);
         lastDate = fp;
       } else {
-        const tx = stampMember({ id: uid(), type: p.type, amount: p.amount, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment }, p);
+        const tx = stampMember({ id: uid(), type: p.type, amount: p.amount, currency: p.currency || undefined, date: p.date, category: p.category, memo: p.memo, cardId: p.cardId, payment: p.payment }, p);
+        if (!p.currency) delete tx.currency;
         if (p.myShare != null && p.myShare < p.amount) { tx.myShare = p.myShare; if (p.splitCount) tx.splitCount = p.splitCount; }
         if (p.mood) tx.mood = p.mood;
         S.txs.push(tx);
@@ -2417,7 +2427,7 @@
       const spTag = (p.myShare != null && p.myShare < p.amount) ? ` · 🤝내 몫 ${won(p.myShare)}` : '';
       const payStr = payLabelOf(p);
       haptic(20);
-      t.innerHTML = `✅ ${p.date.slice(5)} · ${esc(p.memo)} · ${p.category}${recTag}${instTag}${spTag} · ${p.type === 'income' ? '+' : '-'}${won(p.amount)}${payStr ? ' · ' + esc(payStr) : ''}<br><small>"${esc(text)}"</small> <button id="undoV" class="chip">되돌리기</button>`;
+      t.innerHTML = `✅ ${p.date.slice(5)} · ${esc(p.memo)} · ${p.category}${recTag}${instTag}${spTag} · ${p.type === 'income' ? '+' : '-'}${fmtTxAmt(p.amount, p.currency)}${payStr ? ' · ' + esc(payStr) : ''}<br><small>"${esc(text)}"</small> <button id="undoV" class="chip">되돌리기</button>`;
     } else {
       const sum = valid.reduce((a, x) => a + (x.type === 'income' ? x.amount : -x.amount), 0);
       const summaryNames = valid.map(x => `${esc(x.memo)}(${won(x.amount)})`).join(', ');
