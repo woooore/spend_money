@@ -815,8 +815,93 @@
     ctx = ctx || {};
     const s = normalizeSpeechText(rawText).trim();
     if (!s) return null;
+    const now = ctx.now || new Date();
 
-    // 1) 월급날 / 월 시작일 설정: "월급날 25일로 설정해줘", "월 시작일 10일"
+    // 0) 음성 지출/수입/저축 조회 질문 (오프라인 로컬 계산)
+    // 예: "12월 10일부터 14일까지 총 지출 얼마야?", "지난달 식비 계산해줘", "오늘 얼마 썼어?"
+    if (/(?:얼마(?:야|예요|에요|나|썼|냈|벌|들어왔|저축|모았)|총\s*(?:지출|수입|사용|소비|저축)|합계|계산\s*(?:해줘|해|좀)|알려\s*줘|얼마나\s*(?:썼|나갔|벌|모았))/.test(s)
+        && !/(?:설정|등록|추가|바꿔|변경)/.test(s)) {
+      let startDate = null, endDate = null, rangeLabel = '';
+      const curY = now.getFullYear(), curM = now.getMonth() + 1;
+      const mkYmd = (y, m, d) => ymd(new Date(y, m - 1, d));
+
+      // M월 D일부터 M2월 D2일까지 / M월 D일부터 D2일까지 / D일부터 D2일까지
+      let rm;
+      if ((rm = s.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일\s*(?:부터|~|-)\s*(?:(\d{1,2})\s*월\s*)?(\d{1,2})\s*일/))) {
+        const m1 = +rm[1], d1 = +rm[2], m2 = rm[3] ? +rm[3] : m1, d2 = +rm[4];
+        startDate = mkYmd(curY, m1, d1);
+        endDate = mkYmd(curY, m2, d2);
+        rangeLabel = `${m1}월 ${d1}일 ~ ${m2}월 ${d2}일`;
+      } else if ((rm = s.match(/(\d{1,2})\s*일\s*(?:부터|~|-)\s*(\d{1,2})\s*일/))) {
+        const d1 = +rm[1], d2 = +rm[2];
+        startDate = mkYmd(curY, curM, d1);
+        endDate = mkYmd(curY, curM, d2);
+        rangeLabel = `${curM}월 ${d1}일 ~ ${curM}월 ${d2}일`;
+      } else if (/오늘/.test(s)) {
+        startDate = endDate = ymd(now);
+        rangeLabel = '오늘';
+      } else if (/어제/.test(s)) {
+        const d = new Date(now); d.setDate(d.getDate() - 1);
+        startDate = endDate = ymd(d);
+        rangeLabel = '어제';
+      } else if (/그제|그저께/.test(s)) {
+        const d = new Date(now); d.setDate(d.getDate() - 2);
+        startDate = endDate = ymd(d);
+        rangeLabel = '그제';
+      } else if (/이번\s*주|금주/.test(s)) {
+        const d1 = new Date(now); d1.setDate(d1.getDate() - d1.getDay());
+        const d2 = new Date(d1); d2.setDate(d1.getDate() + 6);
+        startDate = ymd(d1); endDate = ymd(d2);
+        rangeLabel = '이번 주';
+      } else if (/지난\s*주|저번\s*주/.test(s)) {
+        const d1 = new Date(now); d1.setDate(d1.getDate() - d1.getDay() - 7);
+        const d2 = new Date(d1); d2.setDate(d1.getDate() + 6);
+        startDate = ymd(d1); endDate = ymd(d2);
+        rangeLabel = '지난주';
+      } else if (/지난\s*달|저번\s*달|전\s*달/.test(s)) {
+        const d1 = new Date(curY, curM - 2, 1);
+        const d2 = new Date(curY, curM - 1, 0);
+        startDate = ymd(d1); endDate = ymd(d2);
+        rangeLabel = `${d1.getFullYear()}년 ${d1.getMonth() + 1}월`;
+      } else if ((rm = s.match(/(\d{1,2})\s*월/))) {
+        const m1 = +rm[1];
+        if (m1 >= 1 && m1 <= 12) {
+          startDate = ymd(new Date(curY, m1 - 1, 1));
+          endDate = ymd(new Date(curY, m1, 0));
+          rangeLabel = `${curY}년 ${m1}월`;
+        }
+      }
+      if (!startDate) {
+        startDate = ymd(new Date(curY, curM - 1, 1));
+        endDate = ymd(new Date(curY, curM, 0));
+        rangeLabel = `${curY}년 ${curM}월`;
+      }
+      if (startDate > endDate) { const tmp = startDate; startDate = endDate; endDate = tmp; }
+
+      const targetType = /저축|적금|모았/.test(s) ? 'savings'
+        : /수입|벌었|들어왔/.test(s) ? 'income'
+          : 'expense';
+      const expCats = ctx.expenseCats || Object.keys(CATEGORIES);
+      const hitCat = expCats.find(c => s.includes(c) || (c === '교통' && s.includes('교통비')) || (c === '통신' && s.includes('통신비')));
+      return { kind: 'querySpend', startDate, endDate, rangeLabel, targetType, category: hitCat || '' };
+    }
+
+    // 1) 카드 별명 음성 등록: "나 삼성카드 쓰는데 별명을 삼성이로 해줘", "현대카드 별명 현대로 등록해줘"
+    if (/별명/.test(s) && /(?:해줘|해\s*줘|등록|설정|바꿔|변경|지정|할게|해)/.test(s)) {
+      const cardM = s.match(/([가-힣A-Za-z0-9]{2,12}\s*(?:카드|뱅크|페이|체크|은행))/);
+      const aliasM = s.match(/별명(?:을|은|이)?\s*([가-힣A-Za-z0-9]{1,12}?)(?:으?로|라고|이라고)?(?:\s*(?:해줘|해\s*줘|등록|설정|바꿔|변경|지정|할게|해|$))/);
+      if (cardM && aliasM) {
+        const cardName = cardM[1].replace(/\s+/g, '').trim();
+        let alias = aliasM[1].replace(/(?:으?로|라고|이라고)$/, '').trim();
+        const BLOCKED_ALIASES = ['현금', '상품권', '기프티콘', '기프트콘', '지출', '수입', '저축', '예산', '고정비', '할부', '엔빵', '더치페이', '오늘', '어제', '내일', '그제', '만원', '천원', '백원', '원', '달러', '불', '엔', '위안', '유로', '결제', '사용', '삭제', '취소', '설정', '관리', '달력', '내역', '통계'];
+        if (!alias || BLOCKED_ALIASES.includes(alias)) {
+          return { kind: 'setCardAliasError', alias, reason: `"${alias || ''}"은(는) 음성 명령어와 헷갈릴 수 있어 카드 별명으로 등록할 수 없어요. 다른 별명을 말해 주세요!` };
+        }
+        return { kind: 'setCardAlias', cardName, alias };
+      }
+    }
+
+    // 2) 월급날 / 월 시작일 설정: "월급날 25일로 설정해줘", "월 시작일 10일"
     if (/(?:월급날|월\s*시작일|시작일|기준일)/.test(s) && /(?:설정|바꿔|변경|으로|로|해줘|야)/.test(s)) {
       const dm = s.match(/(\d{1,2})\s*일/);
       if (dm && +dm[1] >= 1 && +dm[1] <= 28) {
@@ -824,7 +909,7 @@
       }
     }
 
-    // 2) 저축 목표 설정: "일본 여행 100만원 목표 설정해줘", "비상금 300만원 저축 목표"
+    // 3) 저축 목표 설정: "일본 여행 100만원 목표 설정해줘", "비상금 300만원 저축 목표"
     if (/(?:저축\s*목표|목표\s*(?:설정|추가|금액)|모으기)/.test(s)) {
       const ex = extractAmount(s);
       if (ex.amount > 0) {
@@ -836,7 +921,19 @@
       }
     }
 
-    // 3) 예산 설정: "식비 예산 50만원", "이번 달 예산 150만원으로 설정"
+    // 4) 저축 기록 (지출/수입이 아닌 저축 목표로 적립!): "10만원 저축했어", "일본 여행에 10만원 저축했어"
+    if (/(?:저축|적금|저금)(?:했|함|해|넣|입금|했어|했어요)?/.test(s) && !/목표/.test(s)) {
+      const ex = extractAmount(s);
+      if (ex.amount > 0) {
+        let goalName = s.replace(ex.matched, ' ')
+          .replace(/(?:저축|적금|저금)(?:했어(?:요)?|했음|함|하고|해(?:요)?|넣었어(?:요)?|넣음|입금(?:했어(?:요)?)?)?/g, ' ')
+          .replace(/(?:^|\s)(?:내가|나|오늘|어제|방금|에|으로|로|을|를|통장에|계좌에)(?=\s|$)/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+        return { kind: 'addSavings', amount: ex.amount, goalName };
+      }
+    }
+
+    // 5) 예산 설정: "식비 예산 50만원", "이번 달 예산 150만원으로 설정"
     if (/예산/.test(s)) {
       const ex = extractAmount(s);
       if (ex.amount > 0) {

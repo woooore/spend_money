@@ -1259,14 +1259,21 @@
 
   function renderSettings() {
     const el = $('#tab-settings');
-    const hasNativePayAuto = !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
+    const isIOS = (window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios') || /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const hasNativePayAuto = !isIOS && !!(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto);
     const payAutoOn = S.settings.payAutoEnabled !== false;
     const payAutoIncOn = S.settings.payAutoIncomeEnabled !== false;
     const payAutoSelfOn = S.settings.payAutoSelfTransferIgnore !== false;
     const remOn = S.settings.reminderEnabled !== false;
     const remTimes = getReminderTimes();
     const fam = S.family;
-    el.innerHTML = `<div class="box"><h3>👤 계정 · 서버 동기화</h3>
+    el.innerHTML = `<div class="box"><h3>🎤 음성 입력 예시 · 사용 가이드</h3>
+      <p class="muted" style="line-height:1.6">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 4명이서 더치페이할거야" (더치페이 내 몫 계산)<br>"12월 10일부터 14일까지 총 지출 얼마야?" (오프라인 음성 조회)<br>"지난달 식비 계산해줘" (기간·카테고리별 즉시 합계)<br>"일본 여행에 10만원 저축했어" (지출·수입과 분리해 저축 적립)<br>"나 삼성카드 쓰는데 별명을 삼성이로 해줘" (카드 별명 등록)<br>"매달 14일 보험비 10만원 있어" (고정비 자동 등록)<br>"점심 25달러" · "라멘 1200엔" (외화 분리 기록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
+      <div class="btns" style="margin-top:8px">
+        <button class="btn gray" id="replayIntro">✨ 시작 안내 다시 보기</button>
+        <button class="btn gray" id="replayOnboard">🎤 음성 튜토리얼</button>
+      </div></div>
+    <div class="box"><h3>👤 계정 · 서버 동기화</h3>
       <p class="muted" style="margin:0 0 8px">${AUTH.user ? `<b>${esc(AUTH.user.username)}</b>님으로 로그인 중 (자동 동기화)` : '로그인하면 휴대폰·PC 어디서나 내역이 동기화되고, 가족 연동도 가능해요.'}</p>
       <div class="btns" style="margin-top:8px"><button class="btn" id="openAuth">${AUTH.user ? '계정 관리 / 동기화' : '로그인 · 회원가입'}</button></div></div>
     <div class="box"><h3>👨‍👩‍👧 가족(부부) 공동 가계부 연동</h3>
@@ -1286,7 +1293,7 @@
         : `<p class="muted" style="margin:0 0 8px">앱을 열 때 4자리 PIN 번호 또는 등록된 지문/Face ID로 안전하게 잠글 수 있어요.</p>
            <div class="btns" style="margin-top:4px"><button type="button" class="btn" id="sLockOn">🔒 4자리 PIN 잠금 설정</button></div>`}
     </div>
-    <div class="box"><h3>📲 결제 · 입금 알림(푸시·문자) 자동 기록</h3>
+    ${isIOS ? '' : `<div class="box"><h3>📲 결제 · 입금 알림(푸시·문자) 자동 기록</h3>
       <p class="muted" style="margin:0 0 8px">카드사·은행·토스·카카오페이 알림이 오면 결제·출금·입금을 자동으로 읽어 1초 만에 기록해요.</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
         <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 💳 결제 · 출금 알림 자동 기록
@@ -1301,7 +1308,7 @@
         ${hasNativePayAuto ? '<button class="btn" id="openNotifPerm">알림 접근 권한 설정</button>' : ''}
         ${isAdminUser() ? '<button class="btn gray" id="testPayNotif">🧪 결제 알림 테스트</button>' : ''}
       </div>` : ''}
-      ${hasNativePayAuto ? '<p id="payAutoStatus" class="muted" style="margin:6px 0 0">권한 상태 확인 중...</p>' : ''}</div>
+      ${hasNativePayAuto ? '<p id="payAutoStatus" class="muted" style="margin:6px 0 0">권한 상태 확인 중...</p>' : ''}</div>`}
     <div class="box"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
         <h3 style="margin:0">⏰ 매일 가계부 작성 알림</h3>
         <button type="button" class="chip" id="sRemAdd">+ 시간 추가</button></div>
@@ -1339,13 +1346,9 @@
         ['1.22', '매우 크게']
       ].map(([val, label]) => `<button type="button" data-fs="${val}" class="${Math.abs((Number(S.settings.fontScale) || 1) - Number(val)) < 0.02 ? 'on i' : ''}">${label}</button>`).join('')}</div>
       <p class="muted" style="margin:8px 0 0">화면이 깨지지 않는 범위(90%~122%) 안에서 글자 크기를 조절할 수 있어요.</p></div>
-    <div class="box"><h3>데이터 초기화</h3><div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
-    <div class="box"><h3>🎤 음성 입력 예시</h3>
-      <p class="muted">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 삼성이로 결제하고 4명 엔빵했어" (더치페이 정산)<br>"충동구매로 옷 5만원 샀어" (아까움 태그 자동 기록)<br>"매달 20일 유튜브 프리미엄 14900원" (고정비 자동 등록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
-      <div class="btns" style="margin-top:8px">
-        <button class="btn gray" id="replayIntro">✨ 시작 안내 다시 보기</button>
-        <button class="btn gray" id="replayOnboard">🎤 음성 튜토리얼</button>
-      </div></div>
+    <div class="box"><h3>데이터 초기화</h3>
+      <p class="muted" style="margin:0 0 8px">삭제 전 보안을 위해 비밀번호(또는 확인 문구)를 입력해야 해요.</p>
+      <div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
     <div style="text-align:center;padding:8px 0 4px;font-size:12px;color:var(--mut)">말콕 · <b>${APP_VERSION}</b></div>`;
     $('#openAuth').onclick = openAuthModal;
     $('#openFamily').onclick = openFamilyModal;
@@ -1414,9 +1417,9 @@
     };
     $('#replayOnboard').onclick = () => openVoiceOnboarding(true);
     if ($('#replayIntro')) $('#replayIntro').onclick = () => openWelcomeIntro(true);
-    $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제·출금 알림 자동 기록을 켰어요' : '결제·출금 알림 자동 기록을 껐어요'); };
-    $('#sPayAutoInc').onchange = e => { S.settings.payAutoIncomeEnabled = e.target.checked; save(); toast(e.target.checked ? '입금 알림 자동 기록을 켰어요' : '입금 알림 자동 기록을 껐어요'); };
-    $('#sPayAutoSelf').onchange = e => { S.settings.payAutoSelfTransferIgnore = e.target.checked; save(); toast(e.target.checked ? '내 계좌 간 이체 자동 제외를 켰어요 🔄' : '내 계좌 간 이체 자동 제외를 껐어요'); };
+    if ($('#sPayAuto')) $('#sPayAuto').onchange = e => { S.settings.payAutoEnabled = e.target.checked; save(); toast(e.target.checked ? '결제·출금 알림 자동 기록을 켰어요' : '결제·출금 알림 자동 기록을 껐어요'); };
+    if ($('#sPayAutoInc')) $('#sPayAutoInc').onchange = e => { S.settings.payAutoIncomeEnabled = e.target.checked; save(); toast(e.target.checked ? '입금 알림 자동 기록을 켰어요' : '입금 알림 자동 기록을 껐어요'); };
+    if ($('#sPayAutoSelf')) $('#sPayAutoSelf').onchange = e => { S.settings.payAutoSelfTransferIgnore = e.target.checked; save(); toast(e.target.checked ? '내 계좌 간 이체 자동 제외를 켰어요 🔄' : '내 계좌 간 이체 자동 제외를 껐어요'); };
     if ($('#testPayNotif')) $('#testPayNotif').onclick = openPayAutoTestModal;
     if (hasNativePayAuto) {
       $('#openNotifPerm').onclick = () => window.Capacitor.Plugins.PaymentAuto.openSettings().catch(e => toast(e.message));
@@ -1440,7 +1443,53 @@
       applyTheme(); save(); renderSettings();
       toast('🔠 글자 크기를 변경했어요!');
     };
-    $('#reset').onclick = () => { if (confirm('모든 데이터를 삭제할까요?')) { S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } }; save(); render(); } };
+    $('#reset').onclick = () => {
+      const doReset = () => {
+        S = { txs: [], cards: [], settings: { salary: 0, budget: 0 } };
+        save(); closeModal(); render();
+        toast('모든 데이터를 초기화했어요');
+      };
+      if (AUTH.user && AUTH.token) {
+        openModal(`<h3 style="margin-top:0">⚠️ 모든 데이터 삭제 확인</h3>
+          <p class="muted" style="margin:0 0 10px">계정 <b>${esc(AUTH.user.username)}</b>의 모든 가계부 내역이 삭제됩니다. 계속하려면 <b>계정 비밀번호</b>를 입력해 주세요.</p>
+          <input id="rstPw" type="password" placeholder="계정 비밀번호 입력" autocomplete="current-password">
+          <div class="btns" style="margin-top:14px">
+            <button type="button" class="btn gray" id="rstCancel">취소</button>
+            <button type="button" class="btn red" id="rstConfirm">삭제하기</button>
+          </div>`, true);
+        $('#rstCancel').onclick = closeModal;
+        $('#rstConfirm').onclick = async () => {
+          const pw = $('#rstPw').value;
+          if (!pw) return toast('비밀번호를 입력해 주세요');
+          const btn = $('#rstConfirm');
+          btn.disabled = true; btn.textContent = '⏳ 확인 중...';
+          try {
+            await apiFetch('/api/auth/verify-password', { method: 'POST', body: JSON.stringify({ password: pw }) });
+            doReset();
+          } catch (e) {
+            btn.disabled = false; btn.textContent = '삭제하기';
+            toast(e.message || '비밀번호가 일치하지 않아요');
+          }
+        };
+        setTimeout(() => $('#rstPw')?.focus(), 60);
+      } else if (S.settings.lock && S.settings.lock.enabled) {
+        openLockScreen({ mode: 'verify', title: '데이터 삭제 PIN 확인', onSuccess: doReset });
+      } else {
+        openModal(`<h3 style="margin-top:0">⚠️ 모든 데이터 삭제 확인</h3>
+          <p class="muted" style="margin:0 0 10px">로그인되지 않은 상태입니다. 실수 방지를 위해 아래 칸에 <b>삭제</b>라고 입력해 주세요.</p>
+          <input id="rstWord" placeholder="삭제">
+          <div class="btns" style="margin-top:14px">
+            <button type="button" class="btn gray" id="rstCancel">취소</button>
+            <button type="button" class="btn red" id="rstConfirm">삭제하기</button>
+          </div>`, true);
+        $('#rstCancel').onclick = closeModal;
+        $('#rstConfirm').onclick = () => {
+          if ($('#rstWord').value.trim() !== '삭제') return toast('"삭제"라고 정확히 입력해 주세요');
+          doReset();
+        };
+        setTimeout(() => $('#rstWord')?.focus(), 60);
+      }
+    };
   }
 
   // ---------- 모달 ----------
@@ -2113,6 +2162,21 @@
       };
       return;
     }
+    const VOICE_EXAMPLES = [
+      '어제 삼성이로 쿠팡 충전기 삼만원 샀어',
+      '매달 14일 보험비 10만원 있어',
+      '지난달 식비 계산해줘',
+      '12월 10일부터 14일까지 총 지출 얼마야?',
+      '회식 10만원 4명이서 더치페이할거야',
+      '일본 여행에 10만원 저축했어',
+      '나 삼성카드 쓰는데 별명을 삼성이로 해줘',
+      '떡볶이 만원 현금으로 먹고 카페 오천원 썼어',
+      '점심 25달러 결제했어',
+      '식비 예산 50만원 설정해줘'
+    ];
+    const shuffledEx = VOICE_EXAMPLES.slice().sort(() => Math.random() - 0.5);
+    const randPlaceholder = shuffledEx[0];
+    const voiceGuideHtml = `💬 <b>지출·수입 · 다건 분리 · 더치페이 · 고정비 · 저축 · 카드 별명 · 기간별 지출 질문</b>까지 모두 말로 돼요!<br><small class="muted">예: "${esc(shuffledEx[1])}" · "${esc(shuffledEx[2])}"</small>`;
     const sheet = $('#voiceSheet');
     sheet.innerHTML = `<div class="vsheet">
       <div class="vhead">
@@ -2120,9 +2184,9 @@
         <span id="vStatus" style="flex:1;font-size:13px;font-weight:600">듣고 있어요 · 틀리면 "~가 아니라 ~"로 바로 정정!</span>
         <button type="button" class="chip" id="vCancel">취소</button>
       </div>
-      <input id="vInput" enterkeyhint="done" placeholder="예: 어제 삼성이로 쿠팡 충전기 삼만원 샀어">
+      <input id="vInput" enterkeyhint="done" placeholder="예: ${esc(randPlaceholder)}">
       <div class="vtimer"><i id="vBar"></i></div>
-      <div class="vprev" id="vPrev">💬 말씀하시면 금액·날짜·카테고리·카드가 실시간으로 분석돼요</div>
+      <div class="vprev" id="vPrev">${voiceGuideHtml}</div>
       <div id="vPermWrap" style="display:none;margin-top:8px">
         <button type="button" class="btn" id="vOpenSettings" style="width:100%">⚙️ 아이폰 설정에서 마이크 · 음성인식 허용하기</button>
       </div>
@@ -2166,12 +2230,22 @@
     function updatePreview(txt) {
       const el = $('#vPrev'); if (!el) return;
       if (!txt) {
-        el.innerHTML = '💬 예: "회식 10만원 4명 엔빵했어" · "식비 예산 50만원 설정"';
+        el.innerHTML = voiceGuideHtml;
         return;
       }
-      const cmd = Parser.parseVoiceCommand(txt, { expenseCats: EXP_CATS });
+      const cmd = Parser.parseVoiceCommand(txt, { expenseCats: EXP_CATS, now: nowKST() });
       if (cmd) {
-        if (cmd.kind === 'setMonthStartDay') el.innerHTML = `⚙️ <b>명령 인식:</b> 월 시작일(월급날)을 <b>매월 ${cmd.day}일</b>로 설정`;
+        if (cmd.kind === 'querySpend') {
+          const tLb = cmd.targetType === 'savings' ? '저축' : cmd.targetType === 'income' ? '수입' : '지출';
+          el.innerHTML = `📊 <b>음성 조회:</b> ${esc(cmd.rangeLabel)} ${cmd.category ? `<b>${esc(cmd.category)}</b> ` : ''}총 <b>${tLb}</b> 계산`;
+        } else if (cmd.kind === 'addSavings') {
+          const gName = (cmd.goalName || '').replace(/에$/, '').trim();
+          el.innerHTML = `🏦 <b>저축 적립 (지출·수입 제외):</b> ${gName ? `<b>${esc(gName)}</b>에 ` : ''}<b>${won(cmd.amount)}</b> 저축`;
+        } else if (cmd.kind === 'setCardAlias') {
+          el.innerHTML = `💳 <b>카드 별명 등록:</b> ${esc(cmd.cardName)} → 별명 <b>"${esc(cmd.alias)}"</b>`;
+        } else if (cmd.kind === 'setCardAliasError') {
+          el.innerHTML = `⚠️ <span class="exp">${esc(cmd.reason)}</span>`;
+        } else if (cmd.kind === 'setMonthStartDay') el.innerHTML = `⚙️ <b>명령 인식:</b> 월 시작일(월급날)을 <b>매월 ${cmd.day}일</b>로 설정`;
         else if (cmd.kind === 'setCatBudget') el.innerHTML = `🎯 <b>명령 인식:</b> ${ICON[cmd.category] || ''} <b>${esc(cmd.category)} 예산</b>을 <b>${won(cmd.amount)}</b>으로 설정`;
         else if (cmd.kind === 'setBudget') el.innerHTML = `🎯 <b>명령 인식:</b> <b>월 전체 예산</b>을 <b>${won(cmd.amount)}</b>으로 설정`;
         else if (cmd.kind === 'addGoal') el.innerHTML = `🏦 <b>명령 인식:</b> 저축 목표 <b>"${esc(cmd.name)}" (${won(cmd.target)})</b> 추가`;
@@ -2333,10 +2407,81 @@
 
   // 음성 결과를 확인창 없이 바로 등록 (예산/월급날 명령어 + 다건 분리 + N빵 + 할부 + 고정비 모두 지원!)
   function handleVoice(text) {
-    const cmd = Parser.parseVoiceCommand(text, { expenseCats: EXP_CATS });
+    const cmd = Parser.parseVoiceCommand(text, { expenseCats: EXP_CATS, now: nowKST() });
     if (cmd) {
       S.settings ||= { salary: 0, budget: 0 };
       S.settings.catBudgets ||= {};
+      if (cmd.kind === 'querySpend') {
+        if (cmd.targetType === 'savings') {
+          const goals = S.goals || [];
+          const totalSaved = goals.reduce((a, g) => a + (+g.saved || 0), 0);
+          openModal(`<h3 style="margin-top:0">🏦 저축 현황 조회</h3>
+            <div style="text-align:center;padding:12px 0">
+              <div class="muted" style="font-size:13px">현재 총 누적 저축액</div>
+              <div style="font-size:28px;font-weight:800;color:var(--inc);margin-top:4px">${won(totalSaved)}</div>
+            </div>
+            ${goals.length ? goals.map(g => `<div class="tx" style="padding:8px 0"><div class="ic">${g.emoji || '🎯'}</div><div class="mid"><div>${esc(g.name)}</div><small>목표 ${g.target > 0 ? won(g.target) : '미설정'}</small></div><div class="amt inc">${won(g.saved || 0)}</div></div>`).join('') : '<div class="empty">등록된 저축 내역이 없어요</div>'}
+            <div class="btns" style="margin-top:14px"><button type="button" class="btn" id="vqClose">확인</button></div>`);
+          $('#vqClose').onclick = closeModal;
+          return;
+        }
+        const mf = resolveMemberFilter();
+        const rows = S.txs.filter(t =>
+          t.type === cmd.targetType &&
+          t.date >= cmd.startDate && t.date <= cmd.endDate &&
+          (mf === 'all' || t.memberId === mf) &&
+          (!cmd.category || t.category === cmd.category)
+        ).sort((a, b) => b.date.localeCompare(a.date));
+        const krwSum = rows.reduce((a, t) => a + krwAmount(t), 0);
+        const fxMap = {};
+        rows.filter(t => t.currency).forEach(t => { fxMap[t.currency] = (fxMap[t.currency] || 0) + effectiveAmount(t); });
+        const fxLines = Object.entries(fxMap).map(([c, v]) => fmtTxAmt(v, c)).join(' · ');
+        const tLb = cmd.targetType === 'income' ? '수입' : '지출';
+        openModal(`<h3 style="margin-top:0">📊 ${esc(cmd.rangeLabel)} ${cmd.category ? esc(cmd.category) + ' ' : ''}총 ${tLb}</h3>
+          <div style="text-align:center;padding:10px 0 14px">
+            <div class="muted" style="font-size:12px">${cmd.startDate} ~ ${cmd.endDate} · 총 ${rows.length}건</div>
+            <div style="font-size:28px;font-weight:800;color:${cmd.targetType === 'income' ? 'var(--inc)' : 'var(--exp)'};margin-top:4px">${won(krwSum)}</div>
+            ${fxLines ? `<div class="muted" style="font-size:13px;margin-top:4px">외화 별도: ${esc(fxLines)}</div>` : ''}
+          </div>
+          ${rows.length ? rows.slice(0, 8).map(txRow).join('') : `<div class="empty">해당 기간에 ${tLb} 내역이 없어요</div>`}
+          ${rows.length > 8 ? `<div class="muted" style="text-align:center;font-size:12px;margin-top:6px">외 ${rows.length - 8}건 더 있어요</div>` : ''}
+          <div class="btns" style="margin-top:14px"><button type="button" class="btn" id="vqClose">확인</button></div>`);
+        $('#vqClose').onclick = closeModal;
+        return;
+      }
+      if (cmd.kind === 'addSavings') {
+        S.goals ||= [];
+        const cleanGoal = (cmd.goalName || '').replace(/에$/, '').trim();
+        let targetGoal = cleanGoal
+          ? S.goals.find(g => g.name.includes(cleanGoal) || cleanGoal.includes(g.name))
+          : (S.goals[0] || null);
+        if (!targetGoal) {
+          targetGoal = { id: uid(), name: cleanGoal || '내 저축', target: 0, saved: 0, emoji: '🏦' };
+          S.goals.push(targetGoal);
+        }
+        targetGoal.saved = (+targetGoal.saved || 0) + cmd.amount;
+        save(); render();
+        haptic(20);
+        return toast(`🏦 "${targetGoal.name}"에 ${won(cmd.amount)} 저축했어요! (지출·수입 미포함 · 누적 ${won(targetGoal.saved)}) ✨`, 4500);
+      }
+      if (cmd.kind === 'setCardAliasError') {
+        return toast('⚠️ ' + cmd.reason, 4500);
+      }
+      if (cmd.kind === 'setCardAlias') {
+        S.cards ||= [];
+        const norm = v => String(v || '').replace(/\s+/g, '').replace(/카드$/, '');
+        const want = norm(cmd.cardName);
+        let card = S.cards.find(c => norm(c.name) === want || norm(c.company) === want || norm(c.name).includes(want));
+        if (card) {
+          card.nickname = cmd.alias;
+        } else {
+          card = { id: uid(), name: cmd.cardName, nickname: cmd.alias, company: cmd.cardName, emoji: '💳', payDay: 14, isDefault: !S.cards.length };
+          S.cards.push(card);
+        }
+        save(); render();
+        haptic(20);
+        return toast(`💳 ${card.name} 별명을 "${cmd.alias}"(으)로 등록했어요! 이제 "${cmd.alias}로 만원"처럼 말해보세요 ✨`, 4500);
+      }
       if (cmd.kind === 'setMonthStartDay') {
         S.settings.monthStartDay = cmd.day;
         cur = new Date(); cur.setDate(1);
@@ -2905,6 +3050,14 @@
       }
       const username = $('#aId').value.trim(), password = $('#aPw').value;
       const realName = $('#aRealName').value.trim(), phone = $('#aPhone').value.trim(), birthdate = $('#aBirth').value.trim(), email = $('#aEmail').value.trim();
+      const subBtn = $('#aSubmit');
+      const setBusy = (on, label) => {
+        if (!subBtn) return;
+        subBtn.disabled = on;
+        subBtn.style.opacity = on ? '0.7' : '';
+        if (on) subBtn.textContent = label || '⏳ 처리 중...';
+        else syncAuthUI();
+      };
       try {
         if (mode === 'find') {
           if (findSub === 'reset') {
@@ -2912,12 +3065,14 @@
             if (!username || !email || code.length !== 6 || password.length < 4) {
               return toast('아이디, 이메일, 6자리 인증번호, 새 비밀번호를 모두 입력해 주세요');
             }
+            setBusy(true, '⏳ 비밀번호 변경 중...');
             await apiFetch('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ username, email, code, newPassword: password }) });
             toast('🔒 비밀번호를 변경했어요! 새 비밀번호로 로그인해 주세요 ✨', 4500);
             mode = 'login'; syncAuthUI();
             $('#aPw').value = '';
           } else {
             if (!realName || !email) return toast('이름과 가입한 이메일을 입력해 주세요');
+            setBusy(true, '⏳ 아이디 조회 중...');
             const d = await apiFetch('/api/auth/find-id', { method: 'POST', body: JSON.stringify({ realName, email }) });
             toast(`찾으신 아이디는 "${d.username}" 입니다 ✨`, 5500);
             mode = 'login'; syncAuthUI();
@@ -2927,6 +3082,7 @@
         if (!username || !password) return toast('아이디와 비밀번호를 입력해 주세요');
         if (mode === 'reg') {
           if (!realName || !phone || !birthdate || !email) return toast('이름, 전화번호, 생년월일, 이메일을 모두 입력해 주세요');
+          setBusy(true, '⏳ 회원가입 중...');
           await apiFetch('/api/auth/register', { method: 'POST', body: JSON.stringify({ username, password, realName, phone, birthdate, email }) });
           haptic(20);
           mode = 'login'; syncAuthUI();
@@ -2935,6 +3091,8 @@
           $('#aPw').focus();
           return toast(`회원가입 완료! "${username}" 아이디로 로그인해 주세요 ✨`, 4500);
         }
+        setBusy(true, '⏳ 로그인 및 데이터 동기화 중...');
+        toast('⏳ 로그인하고 데이터를 불러오는 중이에요...', 0);
         const d = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
         haptic(20);
         AUTH.token = d.token; AUTH.user = d.user; saveAuth();
@@ -2943,7 +3101,7 @@
         closeModal(); render();
         toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
         if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 320);
-      } catch (e) { toast(e.message, 3800); }
+      } catch (e) { toast(e.message, 3800); } finally { setBusy(false); }
     };
     setTimeout(() => $('#aId')?.focus(), 60);
   }
@@ -4226,38 +4384,49 @@
       {
         hero: true,
         title: '안녕하세요.',
-        sub: '말로 콕 집어서 기록하는 똑똑한 가계부, 말콕입니다.\n시작하기 전에 간단한 사용법을 알려드릴게요.',
+        sub: '말로 콕 집어서 기록하는 똑똑한 가계부, 말콕입니다.\n시작하기 전에 핵심 기능을 차근차근 알려드릴게요.',
         cta: '사용법 보기 →'
       },
       {
         icon: '🎤',
         title: '말 한마디로\n1초 만에 기록해요',
-        sub: '복잡하게 입력할 필요 없이 말하듯 적어보세요.\n영수증 사진과 카드·은행 알림도 자동으로 기록됩니다.',
+        sub: '일상 말투 그대로 말하면 금액·날짜·카테고리·카드까지 자동 분류됩니다.',
         cards: [
-          { ic: '🍜', t: '“점심 김밥 만원, 카페 오천원”', d: '여러 건을 한 번에 말해도 자동으로 나눠서 저장해요' },
-          { ic: '🤝', t: '“회식 10만원 4명 엔빵했어”', d: '내 실제 부담금만 예산과 통계에 똑똑하게 반영돼요' },
-          { ic: '🗓️', t: '“내일 교통비 5천원 쓸 예정”', d: '어제·내일·다음주 일정까지 날짜를 알아서 맞춰줘요' }
+          { ic: '🍜', t: '“떡볶이 만원 현금, 카페 오천원”', d: '여러 건을 한 번에 말해도 자동으로 나눠서 저장해요' },
+          { ic: '🤝', t: '“회식 10만원 4명 더치페이할거야”', d: '내 실제 부담금(25,000원)만 통계와 예산에 반영해요' },
+          { ic: '💱', t: '“점심 25달러 · 라멘 1200엔”', d: '달러·불·엔·위안·유로 외화도 원화와 섞이지 않게 따로 기록해요' }
         ],
         cta: '다음 →'
       },
       {
-        icon: '✨',
-        title: '고정비 · 통계 · 위젯까지\n한눈에 관리하세요',
-        sub: '매일 쓰기 편하도록 꼭 필요한 기능만 깔끔하게 담았어요.',
+        icon: '🗣️',
+        title: '질문·저축·카드 별명도\n모두 음성으로!',
+        sub: '기록뿐만 아니라 조회와 설정도 말로 바로 처리할 수 있어요.',
         cards: [
-          { ic: '🔁', t: '매달 고정비 자동 달력 기록', d: 'OTT·보험·월세를 등록하면 매달 날짜에 미리 찍혀요' },
-          { ic: '📊', t: '기간별 통계 & 소비 습관 리포트', d: '원하는 날짜 구간 조회와 돈 새는 구멍을 바로 확인해요' },
-          { ic: '📱', t: '홈 화면 3×1 빠른 음성 위젯', d: '앱을 열지 않고 배경화면에서 바로 말하고 저장해요' }
+          { ic: '📊', t: '“12월 10일부터 14일까지 총 지출 얼마야?”', d: '“지난달 식비 계산해줘” 등 오프라인에서도 바로 합계를 알려줘요' },
+          { ic: '🏦', t: '“일본 여행에 10만원 저축했어”', d: '저축은 지출·수입과 분리해서 저축 목표에만 깔끔하게 적립해요' },
+          { ic: '💳', t: '“삼성카드 별명을 삼성이로 해줘”', d: '카드 별명, 고정비(“매달 14일 보험비 10만원”), 예산까지 말로 설정!' }
         ],
         cta: '다음 →'
       },
       {
-        icon: '👨‍👩‍👧',
-        title: '이제 시작할\n준비가 되었어요',
-        sub: '로그인하면 휴대폰·아이폰·PC 어디서나 자동 동기화되고,\n가족 가계부 공유와 지문/PIN 잠금까지 안전하게 쓸 수 있어요.',
+        icon: '📷',
+        title: '오프라인 영수증 스캔 &\n1초 원터치 기록',
+        sub: '비행기 모드에서도 영수증을 읽고, 자주 쓰는 지출은 탭 한 번으로 끝내세요.',
         cards: [
-          { ic: '🔒', t: '가족 공유도 안전하게', d: '지출·수입만 함께 보고, 상대방 내역은 수정할 수 없어요' },
-          { ic: '👆', t: '지문 · Face ID · 4자리 PIN', d: '설정에서 앱 잠금과 입금·이체 자동 제외를 켜보세요' }
+          { ic: '🧾', t: '오프라인 온디바이스 영수증 OCR', d: '인터넷이 없어도 기기 내장 AI가 영수증 금액·상호·날짜를 읽어와요' },
+          { ic: '⚡', t: '1초 원터치 즐겨찾기', d: '아메리카노·지하철 등 자주 쓰는 항목을 등록해 한 번에 기록해요' },
+          { ic: '👈', t: '부드러운 손가락 제스처', d: '달력 좌우 넘김, 하단 탭 드래그 이동, 왼쪽 끝 스와이프로 닫기까지!' }
+        ],
+        cta: '다음 →'
+      },
+      {
+        icon: '🌟',
+        title: '나만의 굿 소비 · 통계 ·\n가족 공유까지 한눈에',
+        sub: '내 소비 습관에 맞춰 기준을 정하고 안전하게 관리하세요.',
+        cards: [
+          { ic: '🎯', t: '일·주·월 단위 굿 소비 기준', d: '하루 2만원, 주 10만원, 월 50만원 등 내 기준으로 연속 기록에 도전해요' },
+          { ic: '👨‍👩‍👧', t: '가족(부부) 공동 가계부 & 잠금', d: '지출·수입만 안전하게 공유하고, PIN·Face ID·글자 크기 조절까지 지원해요' }
         ],
         cta: fromSettings ? '닫고 가계부로 돌아가기' : '로그인 · 회원가입하고 시작하기',
         isLast: true
@@ -4295,7 +4464,7 @@
           </div>`;
       el.innerHTML = `
         <div class="wi-top">
-          ${!s.isLast ? `<button type="button" class="wi-skip" id="wiSkip">${fromSettings ? '닫기' : '건너뛰기'}</button>` : ''}
+          ${!s.isLast ? `<button type="button" class="wi-skip" id="wiSkip">${fromSettings ? '닫기' : 'Skip'}</button>` : ''}
         </div>
         <div class="wi-body" id="wiSwipeArea">${bodyHtml}</div>
         <div class="wi-foot">
