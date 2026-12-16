@@ -1,6 +1,6 @@
 {
   "name": "how-spend-money",
-  "version": "1.0.0",
+  "version": "8.6.1",
   "description": "얼마썼니 - 음성·영수증 가계부 앱",
   "scripts": {
     "sync": "npx cap sync",
