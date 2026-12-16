@@ -154,19 +154,48 @@ function persistDb() {
   fs.renameSync(tmp, DB_FILE);
 }
 
-// 기본 관리자 계정(admin / 0000) 자동 생성
-(function ensureAdminUser() {
-  const exists = Object.values(DB.users).find(u => u.username === 'admin');
-  if (!exists) {
+// 기본 관리자(dnwogur) 및 Google Play 심사용 테스트 계정(malkok) 자동 생성/전환
+(function ensureDefaultAccounts() {
+  let dirty = false;
+  const legacyAdmin = Object.values(DB.users).find(u => u.username === 'admin');
+  let adminUser = Object.values(DB.users).find(u => u.username === 'dnwogur');
+
+  if (!adminUser && legacyAdmin) {
+    // 기존 임시 admin 계정을 새 관리자 계정(dnwogur / wk863531!)으로 안전하게 전환
+    const salt = crypto.randomBytes(16).toString('hex');
+    const pwHash = crypto.pbkdf2Sync('wk863531!', salt, 100000, 32, 'sha256').toString('hex');
+    legacyAdmin.username = 'dnwogur';
+    legacyAdmin.role = 'admin';
+    legacyAdmin.salt = salt;
+    legacyAdmin.pwHash = pwHash;
+    adminUser = legacyAdmin;
+    // 기존 admin 세션 무효화
+    Object.keys(DB.sessions).forEach(tk => {
+      if (DB.sessions[tk] && DB.sessions[tk].userId === legacyAdmin.id) delete DB.sessions[tk];
+    });
+    dirty = true;
+  } else if (!adminUser) {
     const id = 'admin_root';
     const salt = crypto.randomBytes(16).toString('hex');
-    const pwHash = crypto.pbkdf2Sync('0000', salt, 100000, 32, 'sha256').toString('hex');
-    DB.users[id] = { id, username: 'admin', role: 'admin', pwHash, salt, realName: '관리자', phone: '', birthdate: '', createdAt: Date.now() };
-    persistDb();
-  } else if (exists.role !== 'admin') {
-    exists.role = 'admin';
-    persistDb();
+    const pwHash = crypto.pbkdf2Sync('wk863531!', salt, 100000, 32, 'sha256').toString('hex');
+    DB.users[id] = { id, username: 'dnwogur', role: 'admin', pwHash, salt, realName: '관리자', phone: '', birthdate: '', email: '', createdAt: Date.now() };
+    dirty = true;
+  } else if (adminUser.role !== 'admin') {
+    adminUser.role = 'admin';
+    dirty = true;
   }
+
+  // Google Play 심사용 일반 테스트 계정 (malkok / test1234!)
+  const reviewUser = Object.values(DB.users).find(u => u.username === 'malkok');
+  if (!reviewUser) {
+    const rid = 'review_malkok';
+    const rsalt = crypto.randomBytes(16).toString('hex');
+    const rhash = crypto.pbkdf2Sync('test1234!', rsalt, 100000, 32, 'sha256').toString('hex');
+    DB.users[rid] = { id: rid, username: 'malkok', role: 'user', pwHash: rhash, salt: rsalt, realName: '테스트사용자', phone: '', birthdate: '', email: '', createdAt: Date.now() };
+    dirty = true;
+  }
+
+  if (dirty) persistDb();
 })();
 
 const CORS = {
@@ -216,7 +245,7 @@ function getUser(req) {
     return null;
   }
   const u = DB.users[sess.userId];
-  return u ? { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user'), token } : null;
+  return u ? { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'dnwogur' ? 'admin' : 'user'), token } : null;
 }
 
 function findUserByUsername(username) {
@@ -420,7 +449,7 @@ const server = http.createServer(async (req, res) => {
       const token = crypto.randomBytes(32).toString('hex');
       DB.sessions[token] = { userId: u.id, expiresAt: Date.now() + 30 * 86400000 };
       persistDb();
-      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', email: u.email || '', role: u.role || (u.username === 'admin' ? 'admin' : 'user') } });
+      return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', email: u.email || '', role: u.role || (u.username === 'dnwogur' ? 'admin' : 'user') } });
     }
 
     // 2-2. 관리자 전용 전체 사용자/DB 조회

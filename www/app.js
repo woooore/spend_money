@@ -2,7 +2,7 @@
   const APP_VERSION = 'v8.6.1';
   const $ = (s, r = document) => r.querySelector(s);
   const haptic = (ms = 12) => { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { } };
-  const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'admin'));
+  const isAdminUser = () => !!(AUTH && AUTH.user && (AUTH.user.role === 'admin' || AUTH.user.username === 'dnwogur'));
   const payLabelOf = t => {
     const c = cardOf(t && t.cardId);
     if (c) return (c.emoji || '💳') + (c.nickname || c.name);
