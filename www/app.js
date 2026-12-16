@@ -2971,7 +2971,7 @@
       const memo = $('#fvMemo').value.trim(), amt = moneyVal($('#fvAmt')), cat = $('#fvCat').value;
       if (!memo || !(amt > 0)) return toast('내용과 금액을 입력해 주세요');
       S.favorites.push({ memo, amount: amt, category: cat });
-      save(); render(); openFavoritesModal(); toast('원터치 즐겨찾기에 추가했어요 ⚡');
+      save(); closeModal(); render(); toast('원터치 즐겨찾기에 추가했어요 ⚡');
     };
   }
 
