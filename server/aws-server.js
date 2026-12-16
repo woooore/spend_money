@@ -180,9 +180,23 @@ function persistDb() {
     const pwHash = crypto.pbkdf2Sync('wk863531!', salt, 100000, 32, 'sha256').toString('hex');
     DB.users[id] = { id, username: 'dnwogur', role: 'admin', pwHash, salt, realName: '관리자', phone: '', birthdate: '', email: '', createdAt: Date.now() };
     dirty = true;
-  } else if (adminUser.role !== 'admin') {
-    adminUser.role = 'admin';
-    dirty = true;
+  } else {
+    // 이미 dnwogur 계정이 존재하고 임시 admin 계정도 남아 있는 경우: dnwogur에 관리자 권한/비밀번호 적용 후 admin 제거
+    if (legacyAdmin && legacyAdmin.id !== adminUser.id) {
+      const salt = crypto.randomBytes(16).toString('hex');
+      const pwHash = crypto.pbkdf2Sync('wk863531!', salt, 100000, 32, 'sha256').toString('hex');
+      adminUser.role = 'admin';
+      adminUser.salt = salt;
+      adminUser.pwHash = pwHash;
+      Object.keys(DB.sessions).forEach(tk => {
+        if (DB.sessions[tk] && (DB.sessions[tk].userId === legacyAdmin.id || DB.sessions[tk].userId === adminUser.id)) delete DB.sessions[tk];
+      });
+      delete DB.users[legacyAdmin.id];
+      dirty = true;
+    } else if (adminUser.role !== 'admin') {
+      adminUser.role = 'admin';
+      dirty = true;
+    }
   }
 
   // Google Play 심사용 일반 테스트 계정 (malkok / test1234!)

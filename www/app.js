@@ -144,9 +144,36 @@
   let catMemberFilter = null; // 통계 > 카테고리별 지출 카드 내 미니 탭 ('all' 또는 userId)
   let statsRange = { enabled: false, start: '', end: '' }; // 통계 탭 사용자 지정 기간 조회
 
+  function createEmptyState() {
+    return {
+      txs: [], cards: [], customCats: [], keywords: {}, recurring: [],
+      recurringSkips: [], favorites: [], seenNotifs: [], goals: [],
+      settings: { salary: 0, budget: 0, catBudgets: {} }
+    };
+  }
+  function normalizeState(s) {
+    const d = (s && typeof s === 'object') ? s : createEmptyState();
+    d.txs ||= []; d.cards ||= []; d.customCats ||= []; d.keywords ||= {};
+    d.recurring ||= []; d.recurringSkips ||= []; d.favorites ||= [];
+    d.seenNotifs ||= []; d.goals ||= [];
+    d.settings ||= { salary: 0, budget: 0 };
+    d.settings.catBudgets ||= {};
+    return d;
+  }
+  function resetLocalState() {
+    if (typeof syncTimer !== 'undefined') clearTimeout(syncTimer);
+    S = createEmptyState();
+    try { localStorage.removeItem(KEY); } catch (e) { }
+    memberFilter = null;
+    catMemberFilter = null;
+    query = '';
+    tab = 'calendar';
+    refreshCats();
+    applyTheme();
+  }
   function load() {
-    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return d; } catch (e) { }
-    return { txs: [], cards: [], settings: { salary: 0, budget: 0 } };
+    try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) return normalizeState(d); } catch (e) { }
+    return createEmptyState();
   }
   function applyTheme() {
     const t = S.settings.theme;
@@ -231,7 +258,11 @@
     }
     return tx;
   }
-  const save = () => { localStorage.setItem(KEY, JSON.stringify(S)); scheduleSync(); };
+  const save = () => {
+    if (AUTH && AUTH.user && AUTH.user.id) S._ownerId = AUTH.user.id;
+    localStorage.setItem(KEY, JSON.stringify(S));
+    scheduleSync();
+  };
   const mKey = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
   const curKey = () => mKey(cur);
   const prevKey = () => { const d = new Date(cur); d.setMonth(d.getMonth() - 1); return mKey(d); };
@@ -2883,13 +2914,20 @@
   };
 
   // ---------- 계정 / 서버 동기화 모달 ----------
-  async function syncFromServer() {
+  async function syncFromServer(allowGuestUpload = false) {
     if (!AUTH.token || !getServerUrl()) return;
+    const ownerId = AUTH.user && AUTH.user.id;
     const res = await apiFetch('/api/data');
     if (res.data && Array.isArray(res.data.txs)) {
-      S = res.data; S.customCats ||= []; S.keywords ||= {}; applyTheme();
-    } else if (S.txs.length || S.cards.length) {
+      S = normalizeState(res.data);
+      if (ownerId) S._ownerId = ownerId;
+    } else if (allowGuestUpload && !S._ownerId && ((S.txs && S.txs.length) || (S.cards && S.cards.length))) {
+      if (ownerId) S._ownerId = ownerId;
       await apiFetch('/api/data', { method: 'PUT', body: JSON.stringify({ data: S }) });
+    } else {
+      // 서버에 데이터가 없는 신규 계정은 이전 계정의 로컬 잔여 데이터를 물려받지 않고 깨끗하게 시작
+      S = createEmptyState();
+      if (ownerId) S._ownerId = ownerId;
     }
     // 가족 방에 가입돼 있으면 가족 지출·수입 내역(txs)만 병합, 목표·고정비·카드·설정은 개인 그대로 유지
     try {
@@ -2899,8 +2937,12 @@
         if (fr.sharedData && Array.isArray(fr.sharedData.txs)) {
           S.txs = fr.sharedData.txs;
         }
+      } else {
+        delete S.family;
       }
     } catch (e) { }
+    refreshCats();
+    applyTheme();
     localStorage.setItem(KEY, JSON.stringify(S));
     render();
   }
@@ -2943,8 +2985,13 @@
         catch (e) { toast('동기화 오류: ' + e.message); }
       };
       $('#aLogout').onclick = async () => {
+        clearTimeout(syncTimer);
         try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) { }
-        AUTH = { serverUrl: $('#aSrv') ? $('#aSrv').value.trim() : srv }; saveAuth(); closeModal(); render(); toast('로그아웃했어요');
+        AUTH = { serverUrl: $('#aSrv') ? $('#aSrv').value.trim() : srv }; saveAuth();
+        resetLocalState();
+        render();
+        openAuthModal(true);
+        toast('로그아웃했어요');
       };
       return;
     }
@@ -3050,7 +3097,7 @@
       }
       const username = $('#aId').value.trim(), password = $('#aPw').value;
       const realName = $('#aRealName').value.trim(), phone = $('#aPhone').value.trim(), birthdate = $('#aBirth').value.trim(), email = $('#aEmail').value.trim();
-      const subBtn = $('#aSubmit');
+      const subBtn = $('#aGo');
       const setBusy = (on, label) => {
         if (!subBtn) return;
         subBtn.disabled = on;
@@ -3093,11 +3140,15 @@
         }
         setBusy(true, '⏳ 로그인 및 데이터 동기화 중...');
         toast('⏳ 로그인하고 데이터를 불러오는 중이에요...', 0);
+        const wasGuestOnly = !AUTH.token && !S._ownerId && ((S.txs && S.txs.length) || (S.cards && S.cards.length));
         const d = await apiFetch('/api/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
         haptic(20);
+        clearTimeout(syncTimer);
+        if (!wasGuestOnly) resetLocalState();
         AUTH.token = d.token; AUTH.user = d.user; saveAuth();
-        S.settings.guestStarted = true; save();
-        await syncFromServer();
+        await syncFromServer(wasGuestOnly);
+        S.settings.guestStarted = true;
+        localStorage.setItem(KEY, JSON.stringify(S));
         closeModal(); render();
         toast(`${d.user.realName || d.user.username}님 환영해요 ✨`);
         if (!S.settings.onboarded) setTimeout(() => openVoiceOnboarding(false), 320);
@@ -4168,8 +4219,9 @@
           if (!confirm('로그아웃하고 로그인 화면에서 이메일 인증으로 비밀번호를 찾으시겠어요?')) return;
           try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch (e) { }
           const srv = getServerUrl();
+          clearTimeout(syncTimer);
           AUTH = { serverUrl: srv }; saveAuth();
-          delete S.settings.lock; save(); clearPinGuard();
+          resetLocalState(); clearPinGuard();
           closeLock(); render(); openAuthModal(true);
         };
         $('#recGo').onclick = async () => {
