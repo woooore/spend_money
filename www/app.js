@@ -736,11 +736,15 @@
     bindTx(el);
   }
 
+  let listSelectMode = false;
+  let listSelected = new Set();
+  let suppressListClickUntil = 0;
+
   function renderList() {
     const el = $('#tab-list');
     // 검색창을 DOM에 고정 유지해야 한글 IME 조합(자모 결합)이 끊기지 않음
     if (!$('#q', el)) {
-      el.innerHTML = `<input id="q" enterkeyhint="search" placeholder="🔍 검색 (메모/카테고리)" value="${esc(query)}"><div id="qResults"></div>`;
+      el.innerHTML = `<input id="q" enterkeyhint="search" placeholder="🔍 검색 (메모/카테고리 · 길게 눌러 여러 건 삭제)" value="${esc(query)}"><div id="qResults"></div>`;
       const qEl = $('#q', el);
       qEl.oninput = e => { query = e.target.value; renderListRows(); };
       qEl.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); qEl.blur(); } };
@@ -754,19 +758,112 @@
     const q = query.trim().toLowerCase();
     if (q) txs = txs.filter(t => (t.memo + ' ' + t.category).toLowerCase().includes(q));
     let h = '';
-    if (!txs.length) h = '<div class="empty">내역이 없어요</div>';
+    if (listSelectMode) {
+      const cnt = listSelected.size;
+      const allSelected = txs.length > 0 && txs.every(t => listSelected.has(t.id));
+      h += `<div class="box" style="padding:10px 12px;margin:8px 0;display:flex;align-items:center;justify-content:space-between;gap:6px;position:sticky;top:54px;z-index:4;border-color:var(--accent)">
+        <span style="font-size:13px;font-weight:700;color:var(--accent)">✅ ${cnt}건 선택</span>
+        <div style="display:flex;gap:6px">
+          <button type="button" class="chip" id="lsToggleAll">${allSelected ? '전체 해제' : '전체 선택'}</button>
+          <button type="button" class="chip" id="lsCancel">취소</button>
+          <button type="button" class="chip" id="lsDel" style="background:var(--exp);color:#fff;border-color:var(--exp)" ${cnt ? '' : 'disabled'}>🗑️ 삭제</button>
+        </div>
+      </div>`;
+    }
+    if (!txs.length) h += '<div class="empty">내역이 없어요</div>';
     let last = '';
     const mf = resolveMemberFilter();
     for (const t of txs) {
       if (t.date !== last) {
         last = t.date;
         const day = S.txs.filter(x => x.date === t.date && (mf === 'all' || x.memberId === mf));
-        h += `<div class="dayhdr"><span>${t.date.slice(5)} (${'일월화수목금토'[new Date(t.date).getDay()]})</span><span>-${won(day.filter(x => x.type === 'expense').reduce((a, x) => a + effectiveAmount(x), 0))}</span></div>`;
+        h += `<div class="dayhdr"><span>${t.date.slice(5)} (${'일월화수목금토'[new Date(t.date).getDay()]})</span><span>-${won(day.filter(x => x.type === 'expense').reduce((a, x) => a + krwAmount(x), 0))}</span></div>`;
       }
-      h += `<div class="box" style="padding:0 12px;margin-bottom:4px">${txRow(t)}</div>`;
+      const isSel = listSelectMode && listSelected.has(t.id);
+      const selStyle = isSel ? 'border-color:var(--accent);background:var(--accent-soft);' : '';
+      const chkHtml = listSelectMode ? `<span style="font-size:18px;margin-right:8px;flex:none">${isSel ? '☑️' : '⬜'}</span>` : '';
+      h += `<div class="box" data-txbox="${t.id}" style="padding:0 12px;margin-bottom:4px;display:flex;align-items:center;${selStyle}">${chkHtml}<div style="flex:1;min-width:0">${txRow(t)}</div></div>`;
     }
     box.innerHTML = h;
-    bindTx(box);
+
+    if (listSelectMode) {
+      $('#lsToggleAll').onclick = () => {
+        haptic(8);
+        const allSelected = txs.length > 0 && txs.every(t => listSelected.has(t.id));
+        if (allSelected) listSelected.clear();
+        else txs.forEach(t => listSelected.add(t.id));
+        renderListRows();
+      };
+      $('#lsCancel').onclick = () => {
+        listSelectMode = false;
+        listSelected.clear();
+        renderListRows();
+      };
+      $('#lsDel').onclick = () => {
+        const ids = [...listSelected];
+        if (!ids.length) return;
+        if (!confirm(`선택한 ${ids.length}건의 내역을 삭제할까요?`)) return;
+        S.recurringSkips ||= [];
+        const idSet = new Set(ids);
+        S.txs.forEach(t => {
+          if (idSet.has(t.id) && t.recurringId && t.recurringMonth) {
+            const sk = t.recurringId + ':' + t.recurringMonth;
+            if (!S.recurringSkips.includes(sk)) S.recurringSkips.push(sk);
+          }
+        });
+        S.txs = S.txs.filter(t => !idSet.has(t.id));
+        listSelectMode = false;
+        listSelected.clear();
+        save(); render();
+        haptic(20);
+        toast(`🗑️ ${ids.length}건의 내역을 삭제했어요`);
+      };
+      box.querySelectorAll('[data-txbox]').forEach(el => {
+        el.onclick = () => {
+          if (performance.now() < suppressListClickUntil) return;
+          const id = el.dataset.txbox;
+          haptic(6);
+          if (listSelected.has(id)) listSelected.delete(id);
+          else listSelected.add(id);
+          renderListRows();
+        };
+      });
+    } else {
+      bindTx(box);
+      // 0.75초(약 1초) 꾹 누르면 다중 선택 삭제 모드 진입
+      box.querySelectorAll('[data-txbox]').forEach(el => {
+        let lpTimer = null, sx = 0, sy = 0;
+        const clearLp = () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } };
+        const startLp = e => {
+          const pt = (e.touches && e.touches[0]) || e;
+          sx = pt.clientX; sy = pt.clientY;
+          clearLp();
+          lpTimer = setTimeout(() => {
+            lpTimer = null;
+            suppressListClickUntil = performance.now() + 400;
+            haptic(20);
+            listSelectMode = true;
+            listSelected.clear();
+            listSelected.add(el.dataset.txbox);
+            renderListRows();
+            toast('삭제할 내역을 추가로 탭해서 선택하세요 🗑️');
+          }, 750);
+        };
+        const moveLp = e => {
+          if (!lpTimer) return;
+          const pt = (e.touches && e.touches[0]) || e;
+          if (Math.abs(pt.clientX - sx) > 10 || Math.abs(pt.clientY - sy) > 10) clearLp();
+        };
+        el.addEventListener('touchstart', startLp, { passive: true });
+        el.addEventListener('touchmove', moveLp, { passive: true });
+        el.addEventListener('touchend', clearLp, { passive: true });
+        el.addEventListener('touchcancel', clearLp, { passive: true });
+        el.addEventListener('mousedown', startLp);
+        el.addEventListener('mousemove', moveLp);
+        el.addEventListener('mouseup', clearLp);
+        el.addEventListener('mouseleave', clearLp);
+      });
+    }
   }
 
   function buildInsightsFor(list, prefixHtml = '') {
@@ -3176,28 +3273,65 @@
   // ---------- 원터치 즐겨찾기 / 카테고리 예산 / 결제 알림 자동수집 ----------
   function openFavoritesModal() {
     S.favorites ||= [];
+    let editIdx = -1;
     const listHtml = S.favorites.length
-      ? S.favorites.map((f, i) => `<div class="tx" style="padding:8px 0"><div class="ic">${ICON[f.category] || '⚡'}</div>
+      ? S.favorites.map((f, i) => `<div class="tx" data-fvrow="${i}" style="padding:8px 0"><div class="ic">${ICON[f.category] || '⚡'}</div>
           <div class="mid"><div>${esc(f.memo)}</div><small>${esc(f.category)} · ${won(f.amount)}</small></div>
-          <button type="button" class="chip" data-fdel="${i}">삭제</button></div>`).join('')
+          <div style="display:flex;gap:5px;flex:none">
+            <button type="button" class="chip" data-fedit="${i}">수정</button>
+            <button type="button" class="chip" data-fdel="${i}" style="color:var(--exp)">삭제</button>
+          </div></div>`).join('')
       : '<div class="muted" style="font-size:13px;margin:8px 0">등록된 즐겨찾기가 없어요. 자주 쓰는 항목을 아래에서 추가하세요.</div>';
     openModal(`<h3 style="margin-top:0">⚡ 1초 원터치 즐겨찾기</h3>
       ${listHtml}
       <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <div id="fvFormTitle" style="font-size:13px;font-weight:700;color:var(--accent);margin-bottom:6px;display:none">✏️ 기존 항목 수정 중</div>
       <label style="margin-top:0">내용 (예: 아메리카노, 지하철)</label><input id="fvMemo" placeholder="예: 아메리카노">
       <label>금액</label><div class="amt-box"><input id="fvAmt" type="text" inputmode="numeric" placeholder="0"><span class="unit">원</span></div>
       <label>카테고리</label><select id="fvCat">${EXP_CATS.map(c => `<option>${c}</option>`).join('')}</select>
       <div class="btns"><button type="button" class="btn gray" id="fvClose">닫기</button><button type="button" class="btn" id="fvAdd">+ 추가</button></div>`);
     bindMoneyInput($('#fvAmt'));
-    $('#fvClose').onclick = closeModal;
+    const resetEditMode = () => {
+      editIdx = -1;
+      $('#fvFormTitle').style.display = 'none';
+      $('#fvAdd').textContent = '+ 추가';
+      $('#fvClose').textContent = '닫기';
+      $('#fvMemo').value = '';
+      $('#fvAmt').value = '';
+      $('#modalBox').querySelectorAll('[data-fvrow]').forEach(r => r.style.background = '');
+    };
+    $('#fvClose').onclick = () => {
+      if (editIdx >= 0) resetEditMode();
+      else closeModal();
+    };
+    $('#modalBox').querySelectorAll('[data-fedit]').forEach(b => b.onclick = () => {
+      const idx = +b.dataset.fedit;
+      const f = S.favorites[idx];
+      if (!f) return;
+      editIdx = idx;
+      $('#fvFormTitle').style.display = 'block';
+      $('#fvFormTitle').textContent = `✏️ "${f.memo}" 수정 중`;
+      $('#fvMemo').value = f.memo || '';
+      $('#fvAmt').value = fmtMoney(f.amount);
+      $('#fvCat').value = f.category || EXP_CATS[0];
+      $('#fvAdd').textContent = '수정 저장';
+      $('#fvClose').textContent = '수정 취소';
+      $('#modalBox').querySelectorAll('[data-fvrow]').forEach(r => r.style.background = (+r.dataset.fvrow === idx) ? 'var(--accent-soft)' : '');
+      $('#fvMemo').focus();
+    });
     $('#modalBox').querySelectorAll('[data-fdel]').forEach(b => b.onclick = () => {
       S.favorites.splice(+b.dataset.fdel, 1); save(); render(); openFavoritesModal();
     });
     $('#fvAdd').onclick = () => {
       const memo = $('#fvMemo').value.trim(), amt = moneyVal($('#fvAmt')), cat = $('#fvCat').value;
       if (!memo || !(amt > 0)) return toast('내용과 금액을 입력해 주세요');
-      S.favorites.push({ memo, amount: amt, category: cat });
-      save(); closeModal(); render(); toast('원터치 즐겨찾기에 추가했어요 ⚡');
+      if (editIdx >= 0 && S.favorites[editIdx]) {
+        S.favorites[editIdx] = { memo, amount: amt, category: cat };
+        save(); closeModal(); render(); toast('원터치 즐겨찾기를 수정했어요 ⚡');
+      } else {
+        S.favorites.push({ memo, amount: amt, category: cat });
+        save(); closeModal(); render(); toast('원터치 즐겨찾기에 추가했어요 ⚡');
+      }
     };
   }
 
