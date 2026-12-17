@@ -249,6 +249,10 @@ function hashPassword(password, saltHex) {
   return crypto.pbkdf2Sync(String(password), saltHex, 100000, 32, 'sha256').toString('hex');
 }
 
+function kstToday() {
+  return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+}
+
 function getUser(req) {
   const auth = req.headers.authorization || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -259,6 +263,13 @@ function getUser(req) {
     return null;
   }
   const u = DB.users[sess.userId];
+  if (u) {
+    const today = kstToday();
+    if (u.lastActiveDate !== today) {
+      u.lastActiveDate = today;
+      persistDb();
+    }
+  }
   return u ? { id: u.id, username: u.username, realName: u.realName || '', role: u.role || (u.username === 'dnwogur' ? 'admin' : 'user'), token } : null;
 }
 
@@ -462,50 +473,80 @@ const server = http.createServer(async (req, res) => {
       clearAuthFail(rlKey);
       const token = crypto.randomBytes(32).toString('hex');
       DB.sessions[token] = { userId: u.id, expiresAt: Date.now() + 30 * 86400000 };
+      u.lastActiveDate = kstToday();
       persistDb();
       return sendJson(res, { token, user: { id: u.id, username: u.username, realName: u.realName || '', email: u.email || '', role: u.role || (u.username === 'dnwogur' ? 'admin' : 'user') } });
     }
 
-    // 2-2. 관리자 전용 전체 사용자/DB 조회
+    // 2-1. 공개 앱 설정 조회 (공지사항 · 최신 버전 안내)
+    if (p === '/api/app-config' && req.method === 'GET') {
+      const cfg = DB.appConfig || {};
+      return sendJson(res, {
+        notice: cfg.notice || '',
+        latestVersion: cfg.latestVersion || '',
+        serverTime: Date.now()
+      });
+    }
+
+    // 2-2. 관리자 전용 현황 조회 (개인정보·지출 내역 미포함, DAU·회원 아이디·공지/버전 관리)
     if (p === '/api/admin/overview' && req.method === 'GET') {
       const u = getUser(req);
       if (!u || u.role !== 'admin') return sendJson(res, { error: '관리자 권한이 필요해요' }, 403);
-      const users = Object.values(DB.users).map(x => {
-        const ud = DB.userData[x.id];
-        const txs = (ud && ud.payload && Array.isArray(ud.payload.txs)) ? ud.payload.txs : [];
-        const cards = (ud && ud.payload && Array.isArray(ud.payload.cards)) ? ud.payload.cards : [];
-        const fm = DB.familyMembers[x.id];
-        const fam = fm ? DB.families[fm.familyId] : null;
-        return {
-          id: x.id,
-          username: x.username,
-          role: x.role || 'user',
-          realName: x.realName || '',
-          email: x.email || '',
-          phone: x.phone || '',
-          birthdate: x.birthdate || '',
-          createdAt: x.createdAt || 0,
-          updatedAt: ud ? (ud.updatedAt || 0) : 0,
-          txCount: txs.length,
-          cardCount: cards.length,
-          totalExpense: txs.filter(t => t.type === 'expense').reduce((a, t) => a + (+t.amount || 0), 0),
-          familyCode: fam ? fam.code : ''
-        };
-      }).sort((a, b) => b.createdAt - a.createdAt);
-      const families = Object.values(DB.families).map(f => ({
-        id: f.id, code: f.code, name: f.name,
-        members: getFamilyMembersList(f.id),
-        txCount: (DB.familyData[f.id] && DB.familyData[f.id].payload && DB.familyData[f.id].payload.txs) ? DB.familyData[f.id].payload.txs.length : 0
-      }));
+      const today = kstToday();
+      const users = Object.values(DB.users).map(x => ({
+        id: x.id,
+        username: x.username,
+        role: x.role || 'user',
+        createdAt: x.createdAt || 0,
+        lastActiveDate: x.lastActiveDate || ''
+      })).sort((a, b) => b.createdAt - a.createdAt);
+      const dau = users.filter(x => x.lastActiveDate === today).length;
+      const cfg = DB.appConfig || {};
       return sendJson(res, {
         stats: {
           userCount: users.length,
-          familyCount: families.length,
-          totalTxs: users.reduce((a, x) => a + x.txCount, 0)
+          familyCount: Object.keys(DB.families || {}).length,
+          dau
         },
-        users,
-        families
+        appConfig: {
+          notice: cfg.notice || '',
+          latestVersion: cfg.latestVersion || ''
+        },
+        users
       });
+    }
+
+    // 2-3. 관리자 전용 공지사항 / 최신 버전 설정
+    if (p === '/api/admin/config' && req.method === 'PUT') {
+      const u = getUser(req);
+      if (!u || u.role !== 'admin') return sendJson(res, { error: '관리자 권한이 필요해요' }, 403);
+      const body = await readBody(req);
+      DB.appConfig = {
+        notice: String(body.notice || '').trim().slice(0, 200),
+        latestVersion: String(body.latestVersion || '').trim().slice(0, 20)
+      };
+      persistDb();
+      return sendJson(res, { ok: true, appConfig: DB.appConfig });
+    }
+
+    // 2-4. 관리자 전용 회원 계정 영구 삭제 (이메일 탈퇴 요청 처리용)
+    if (p.startsWith('/api/admin/users/') && req.method === 'DELETE') {
+      const u = getUser(req);
+      if (!u || u.role !== 'admin') return sendJson(res, { error: '관리자 권한이 필요해요' }, 403);
+      const targetId = decodeURIComponent(p.slice('/api/admin/users/'.length)).trim();
+      const target = DB.users[targetId];
+      if (!target) return sendJson(res, { error: '해당 회원을 찾을 수 없어요' }, 404);
+      if (target.id === u.id || target.role === 'admin') {
+        return sendJson(res, { error: '관리자 계정은 삭제할 수 없어요' }, 400);
+      }
+      delete DB.users[targetId];
+      delete DB.userData[targetId];
+      delete DB.familyMembers[targetId];
+      Object.keys(DB.sessions).forEach(tok => {
+        if (DB.sessions[tok] && DB.sessions[tok].userId === targetId) delete DB.sessions[tok];
+      });
+      persistDb();
+      return sendJson(res, { ok: true, deletedUsername: target.username });
     }
 
     // 3. 로그아웃

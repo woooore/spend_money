@@ -1294,39 +1294,146 @@
   }
 
   let adminCache = null;
+  let adminPingMs = null;
   let adminQuery = '';
+  let remoteAppConfig = { notice: '', latestVersion: '' };
+
+  function compareSemver(a, b) {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  }
+
+  function renderAppBanner() {
+    let bn = $('#appBanner');
+    const sum = $('#summary');
+    if (!sum) return;
+    if (!bn) {
+      bn = document.createElement('div');
+      bn.id = 'appBanner';
+      sum.insertAdjacentElement('beforebegin', bn);
+    }
+    const items = [];
+    const latest = (remoteAppConfig.latestVersion || '').trim();
+    if (latest && compareSemver(APP_VERSION, latest) < 0 && sessionStorage.getItem('malkok.hideVer') !== latest) {
+      items.push(`<div class="box" style="margin:6px 16px 0;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-color:var(--accent)">
+        <div style="font-size:13px">🚀 <b>새 버전(v${esc(latest.replace(/^v/i, ''))})</b>이 출시됐어요! <span class="muted">(현재 ${esc(APP_VERSION)})</span></div>
+        <button type="button" class="chip" id="bnHideVer" style="padding:3px 8px;font-size:11px">닫기</button>
+      </div>`);
+    }
+    const notice = (remoteAppConfig.notice || '').trim();
+    if (notice && sessionStorage.getItem('malkok.hideNotice') !== notice) {
+      items.push(`<div class="box" style="margin:6px 16px 0;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--warn-bg)">
+        <div style="font-size:13px">📢 ${esc(notice)}</div>
+        <button type="button" class="chip" id="bnHideNotice" style="padding:3px 8px;font-size:11px">닫기</button>
+      </div>`);
+    }
+    bn.innerHTML = items.join('');
+    if ($('#bnHideVer')) $('#bnHideVer').onclick = () => { sessionStorage.setItem('malkok.hideVer', latest); renderAppBanner(); };
+    if ($('#bnHideNotice')) $('#bnHideNotice').onclick = () => { sessionStorage.setItem('malkok.hideNotice', notice); renderAppBanner(); };
+  }
+
+  function fetchAppConfig() {
+    const srv = getServerUrl();
+    if (!srv) return;
+    fetch(srv + '/api/app-config')
+      .then(r => r.ok ? r.json() : null)
+      .then(d => {
+        if (d) {
+          remoteAppConfig = { notice: d.notice || '', latestVersion: d.latestVersion || '' };
+          renderAppBanner();
+        }
+      })
+      .catch(() => { });
+  }
+
   function renderAdmin() {
     const el = $('#tab-admin');
     if (!isAdminUser()) { el.innerHTML = '<div class="empty">관리자 권한이 필요해요</div>'; return; }
     if (!adminCache) {
-      el.innerHTML = '<div class="box"><h3>🛡️ 관리자 · 사용자 DB</h3><div class="empty">서버에서 사용자 DB를 불러오는 중...</div></div>';
-      apiFetch('/api/admin/overview').then(d => { adminCache = d; if (tab === 'admin') renderAdmin(); })
-        .catch(e => { el.innerHTML = `<div class="box"><h3>🛡️ 관리자 · 사용자 DB</h3><div class="tip">${esc(e.message)}</div><div class="btns"><button class="btn" id="admRetry">다시 불러오기</button></div></div>`; $('#admRetry').onclick = () => { adminCache = null; renderAdmin(); }; });
+      el.innerHTML = '<div class="box"><h3>🛡️ 관리자 대시보드</h3><div class="empty">서버 상태를 확인하는 중...</div></div>';
+      const t0 = performance.now();
+      apiFetch('/api/admin/overview').then(d => {
+        adminPingMs = Math.max(1, Math.round(performance.now() - t0));
+        adminCache = d;
+        if (d.appConfig) { remoteAppConfig = d.appConfig; renderAppBanner(); }
+        if (tab === 'admin') renderAdmin();
+      }).catch(e => {
+        adminPingMs = null;
+        el.innerHTML = `<div class="box"><h3>🛡️ 관리자 대시보드</h3><div class="tip">🔴 서버 연결 실패: ${esc(e.message)}</div><div class="btns"><button class="btn" id="admRetry">다시 불러오기</button></div></div>`;
+        $('#admRetry').onclick = () => { adminCache = null; renderAdmin(); };
+      });
       return;
     }
-    const st = adminCache.stats || { userCount: 0, familyCount: 0 };
+    const st = adminCache.stats || { userCount: 0, familyCount: 0, dau: 0 };
+    const cfg = adminCache.appConfig || { notice: '', latestVersion: '' };
     const q = adminQuery.trim().toLowerCase();
     const users = (adminCache.users || []).filter(u => !q || String(u.username || '').toLowerCase().includes(q));
     el.innerHTML = `<div class="box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <h3 style="margin:0">🛡️ 관리자 · 회원 현황</h3>
+        <h3 style="margin:0">🛡️ 서버 상태 · 활성 현황</h3>
         <button type="button" class="chip" id="admRefresh">🔄 새로고침</button>
       </div>
-      <p class="muted" style="margin:0 0 10px;font-size:12.5px">개인정보 보호를 위해 회원의 지출·수입 내역, 금액, 전화번호 등은 표시하지 않습니다.</p>
-      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center;margin-bottom:12px">
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center">
+        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">서버 상태</small><div style="font-size:15px;font-weight:700;color:var(--inc)">🟢 정상 (${adminPingMs || '-'}ms)</div></div>
+        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">오늘 접속 (DAU)</small><div style="font-size:18px;font-weight:700">${st.dau || 0}명</div></div>
         <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">전체 회원</small><div style="font-size:18px;font-weight:700">${st.userCount}명</div></div>
         <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">가족 방</small><div style="font-size:18px;font-weight:700">${st.familyCount}개</div></div>
       </div>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">📢 공지사항 · 🚀 최신 앱 버전</h3>
+      <label style="margin-top:0">앱 상단 공지사항 <span class="muted">(비우면 숨김)</span></label>
+      <input id="admNotice" placeholder="예: 12월 20일 새벽 2시 서버 점검 예정" value="${esc(cfg.notice || '')}">
+      <label>최신 앱 버전 <span class="muted">(현재 앱: ${esc(APP_VERSION)} · 더 높은 버전을 적으면 구버전에 업데이트 배너 표시)</span></label>
+      <input id="admLatestVer" placeholder="예: 8.6.2" value="${esc(cfg.latestVersion || '')}">
+      <div class="btns" style="margin-top:10px"><button type="button" class="btn" id="admSaveCfg">공지 · 버전 저장</button></div>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">👤 회원 아이디 · 탈퇴 요청 처리</h3>
+      <p class="muted" style="margin:0 0 10px;font-size:12.5px">개인정보 보호를 위해 지출·수입·금액·전화번호는 표시하지 않습니다.</p>
       <input id="admQ" placeholder="🔍 아이디 검색" value="${esc(adminQuery)}" style="margin-bottom:10px">
       ${users.length ? users.map(u => `<div class="tx" style="cursor:default">
         <div class="ic">${u.role === 'admin' ? '🛡️' : '👤'}</div>
         <div class="mid">
           <div><b>${esc(u.username)}</b>${u.role === 'admin' ? '<span class="badge">관리자</span>' : ''}</div>
-          ${u.createdAt ? `<small>가입일 ${new Date(u.createdAt).toISOString().slice(0, 10)}</small>` : ''}
+          <small>${u.createdAt ? `가입 ${new Date(u.createdAt).toISOString().slice(0, 10)}` : ''}${u.lastActiveDate ? ` · 최근 ${esc(u.lastActiveDate)}` : ''}</small>
         </div>
+        ${u.role !== 'admin' ? `<button type="button" class="chip" data-udel="${esc(u.id)}" data-uname="${esc(u.username)}" style="color:var(--exp);flex:none">계정 삭제</button>` : ''}
       </div>`).join('') : '<div class="empty">검색 결과가 없어요</div>'}
     </div>`;
     $('#admRefresh').onclick = () => { haptic(10); adminCache = null; renderAdmin(); };
+    $('#admSaveCfg').onclick = async () => {
+      const notice = $('#admNotice').value.trim();
+      const latestVersion = $('#admLatestVer').value.trim();
+      const btn = $('#admSaveCfg');
+      btn.disabled = true; btn.textContent = '⏳ 저장 중...';
+      try {
+        const d = await apiFetch('/api/admin/config', { method: 'PUT', body: JSON.stringify({ notice, latestVersion }) });
+        adminCache.appConfig = d.appConfig;
+        remoteAppConfig = d.appConfig;
+        sessionStorage.removeItem('malkok.hideNotice');
+        sessionStorage.removeItem('malkok.hideVer');
+        renderAppBanner();
+        toast('📢 공지사항과 최신 버전 설정을 저장했어요!');
+      } catch (e) { toast(e.message || '저장 실패'); }
+      finally { btn.disabled = false; btn.textContent = '공지 · 버전 저장'; }
+    };
+    el.querySelectorAll('[data-udel]').forEach(b => b.onclick = () => {
+      const uidTarget = b.dataset.udel, uname = b.dataset.uname;
+      openConfirmModal('회원 계정 영구 삭제', `"${uname}" 계정과 서버 데이터를 영구 삭제할까요?\n삭제 후 복구할 수 없습니다.`, '영구 삭제', async () => {
+        try {
+          await apiFetch('/api/admin/users/' + encodeURIComponent(uidTarget), { method: 'DELETE' });
+          toast(`🗑️ "${uname}" 계정을 영구 삭제했어요`);
+          adminCache = null;
+          renderAdmin();
+        } catch (e) { toast(e.message || '삭제 실패'); }
+      }, true);
+    });
     $('#admQ').oninput = e => { adminQuery = e.target.value; renderAdmin(); const inp = $('#admQ'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
   }
 
@@ -3802,6 +3909,7 @@
   }
   initPaymentAuto();
   syncDailyReminder(false);
+  fetchAppConfig();
 
   // ---------- 리퀴드 글래스 슬라이딩 탭 필 (#navPill) + 하단바 직접 드래그 ----------
   const navEl = $('nav');
