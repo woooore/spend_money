@@ -3,6 +3,7 @@ import Capacitor
 import Vision
 import ImageIO
 import UserNotifications
+import LocalAuthentication
 
 class BridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
@@ -10,6 +11,7 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(NativeSpeechPlugin())
         bridge?.registerPluginInstance(OfflineOcrPlugin())
         bridge?.registerPluginInstance(DailyReminderPlugin())
+        bridge?.registerPluginInstance(BiometricLockPlugin())
     }
 }
 
@@ -235,6 +237,52 @@ public class DailyReminderPlugin: CAPPlugin, CAPBridgedPlugin {
                     center.add(req, withCompletionHandler: nil)
                 }
                 call.resolve(["ok": true, "count": items.count])
+            }
+        }
+    }
+}
+
+@objc(BiometricLockPlugin)
+public class BiometricLockPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "BiometricLockPlugin"
+    public let jsName = "BiometricLock"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "isAvailable", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "authenticate", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func isAvailable(_ call: CAPPluginCall) {
+        let ctx = LAContext()
+        var err: NSError?
+        let ok = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err)
+        call.resolve(["available": ok])
+    }
+
+    @objc func authenticate(_ call: CAPPluginCall) {
+        let reason = call.getString("subtitle") ?? call.getString("title") ?? "Face ID / Touch ID로 인증해 주세요"
+        let fallback = call.getString("negativeText") ?? "PIN 번호로 입력"
+        DispatchQueue.main.async {
+            let ctx = LAContext()
+            ctx.localizedFallbackTitle = fallback
+            var err: NSError?
+            guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) else {
+                call.resolve([
+                    "authenticated": false,
+                    "fallbackToPin": true,
+                    "reason": err?.localizedDescription ?? "Face ID/지문 인식을 사용할 수 없어요"
+                ])
+                return
+            }
+            ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason) { success, evalErr in
+                if success {
+                    call.resolve(["authenticated": true])
+                } else {
+                    call.resolve([
+                        "authenticated": false,
+                        "fallbackToPin": true,
+                        "reason": evalErr?.localizedDescription ?? "PIN 번호로 입력해 주세요"
+                    ])
+                }
             }
         }
     }

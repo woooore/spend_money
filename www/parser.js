@@ -294,11 +294,15 @@
       if (m[1].length >= 2) add(m, koreanToNumber(m[1]), m[1], 6);
     }
     // 7) '원' 생략: 콤마 숫자("12,000") 또는 0으로 끝나는 3~7자리 단독 금액("4500", "12000")
-    if ((m = work.match(/(?:^|\s)([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{1,5}0)(?=\s|$)/))) {
+    // 단, 무게·용량·수량 단위(그람/g/kg/ml/개/명/일/개월 등)가 바로 붙은 숫자는 제외
+    const nonMoneyUnit = '(?:그람|그램|킬로(?:그램)?|미리(?:리터)?|밀리(?:리터)?|리터|kg|mg|ml|g|l|개|병|캔|팩|봉(?:지)?|상자|박스|장|권|켤레|벌|인분|명|번|회|시|분|초|개월|주|일|년|cm|mm|km|m|평|호|층|살|세|%|퍼센트|프로)';
+    const bareRe = new RegExp('(?:^|\\s)([1-9][0-9]{0,2}(?:,[0-9]{3})+|[1-9][0-9]{1,5}0)(?!\\s*' + nonMoneyUnit + ')(?=\\s|$)', 'gi');
+    while ((m = bareRe.exec(work)) !== null) {
       add(m, parseInt(m[1].replace(/,/g, ''), 10), m[1], 7);
     }
     if (!cands.length) return { amount: 0, matched: '', currency: '' };
-    cands.sort((a, b) => (a.idx - b.idx) || (b.len - a.len) || (a.prio - b.prio));
+    // 명시적 화폐/금액 단위(원·달러·만·천 등 prio <= 5)가 있으면 단위 없는 단순 숫자(prio 7)보다 최우선!
+    cands.sort((a, b) => ((a.prio <= 5 ? 0 : 1) - (b.prio <= 5 ? 0 : 1)) || (a.idx - b.idx) || (b.len - a.len) || (a.prio - b.prio));
     return { amount: cands[0].amount, matched: cands[0].matched, currency: cands[0].currency || '' };
   }
 
@@ -818,9 +822,13 @@
     const now = ctx.now || new Date();
 
     // 0) 음성 지출/수입/저축 조회 질문 (오프라인 로컬 계산)
-    // 예: "12월 10일부터 14일까지 총 지출 얼마야?", "지난달 식비 계산해줘", "오늘 얼마 썼어?"
-    if (/(?:얼마(?:야|예요|에요|나|썼|냈|벌|들어왔|저축|모았)|총\s*(?:지출|수입|사용|소비|저축)|합계|계산\s*(?:해줘|해|좀)|알려\s*줘|얼마나\s*(?:썼|나갔|벌|모았))/.test(s)
-        && !/(?:설정|등록|추가|바꿔|변경)/.test(s)) {
+    // 예: "12월 10일부터 14일까지 총 지출 얼마야?", "지난달 식비 계산해줘", "지난달 식비", "오늘 지출"
+    const expCatsForQuery = ctx.expenseCats || Object.keys(CATEGORIES);
+    const hasQueryPeriod = /(?:오늘|어제|그제|그저께|이번\s*주|금주|지난\s*주|저번\s*주|이번\s*달|이달|지난\s*달|저번\s*달|전\s*달|\d{1,2}\s*월|\d{1,2}\s*일\s*(?:부터|~|-)\s*\d{1,2}\s*일)/.test(s);
+    const hasQueryCatOrType = /(?:지출|수입|소비|저축|내역|교통비|통신비)/.test(s) || expCatsForQuery.some(c => s.includes(c));
+    const hasExplicitQueryWord = /(?:얼마(?:야|예요|에요|나|썼|냈|벌|들어왔|저축|모았)|총\s*(?:지출|수입|사용|소비|저축)|합계|계산\s*(?:해줘|해|좀)|알려\s*줘|얼마나\s*(?:썼|나갔|벌|모았)|보여\s*줘)/.test(s);
+    const isShortQuery = hasQueryPeriod && hasQueryCatOrType && extractAmount(s).amount === 0;
+    if ((hasExplicitQueryWord || isShortQuery) && !/(?:설정|등록|추가|바꿔|변경)/.test(s)) {
       let startDate = null, endDate = null, rangeLabel = '';
       const curY = now.getFullYear(), curM = now.getMonth() + 1;
       const mkYmd = (y, m, d) => ymd(new Date(y, m - 1, d));
