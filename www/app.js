@@ -1499,7 +1499,7 @@
     const remTimes = getReminderTimes();
     const fam = S.family;
     el.innerHTML = `<div class="box"><h3>🎤 음성 입력 가이드</h3>
-      <p class="muted" style="margin:0 0 8px;line-height:1.5">말 한마디로 기록·더치페이·저축·고정비·기간별 조회까지 바로 처리해요.<br>예) “점심 만원, 카페 오천원” · “지난달 식비 얼마야?”</p>
+      <p class="muted" style="margin:0 0 8px;line-height:1.5">말 한마디로 기록·더치페이·저축·고정비·과소비 분석까지 바로 처리해요.<br>예) “점심 만원, 카페 오천원” · “이번 달 뭐에 제일 많이 썼어?”</p>
       <div class="btns" style="margin-top:6px">
         <button class="btn gray" id="replayIntro">✨ 시작 안내 다시 보기</button>
         <button class="btn gray" id="replayOnboard">🎤 음성 튜토리얼</button>
@@ -2422,6 +2422,7 @@
       '어제 삼성이로 쿠팡 충전기 삼만원 샀어',
       '매달 14일 보험비 10만원 있어',
       '지난달 식비 계산해줘',
+      '이번 달 뭐에 제일 많이 썼어?',
       '12월 10일부터 14일까지 총 지출 얼마야?',
       '회식 10만원 4명이서 더치페이할거야',
       '일본 여행에 10만원 저축했어',
@@ -2491,7 +2492,9 @@
       }
       const cmd = Parser.parseVoiceCommand(txt, { expenseCats: EXP_CATS, now: nowKST() });
       if (cmd) {
-        if (cmd.kind === 'querySpend') {
+        if (cmd.kind === 'queryTopSpend') {
+          el.innerHTML = `🏆 <b>과소비 · 지출 순위 분석:</b> ${esc(cmd.rangeLabel)} 가장 많이 쓴 항목 TOP`;
+        } else if (cmd.kind === 'querySpend') {
           const tLb = cmd.targetType === 'savings' ? '저축' : cmd.targetType === 'income' ? '수입' : '지출';
           el.innerHTML = `📊 <b>음성 조회:</b> ${esc(cmd.rangeLabel)} ${cmd.category ? `<b>${esc(cmd.category)}</b> ` : ''}총 <b>${tLb}</b> 계산`;
         } else if (cmd.kind === 'addSavings') {
@@ -2667,6 +2670,48 @@
     if (cmd) {
       S.settings ||= { salary: 0, budget: 0 };
       S.settings.catBudgets ||= {};
+      if (cmd.kind === 'queryTopSpend') {
+        const mf = resolveMemberFilter();
+        const rows = S.txs.filter(t =>
+          t.type === 'expense' &&
+          t.date >= cmd.startDate && t.date <= cmd.endDate &&
+          (mf === 'all' || t.memberId === mf)
+        );
+        const total = rows.reduce((a, t) => a + krwAmount(t), 0);
+        const byCat = {};
+        rows.forEach(t => {
+          const amt = krwAmount(t);
+          if (!(amt > 0)) return;
+          byCat[t.category] = byCat[t.category] || { sum: 0, count: 0 };
+          byCat[t.category].sum += amt;
+          byCat[t.category].count++;
+        });
+        const ranked = Object.entries(byCat).sort((a, b) => b[1].sum - a[1].sum);
+        const medals = ['🥇', '🥈', '🥉', '4️⃣', '5️⃣'];
+        const topSingle = rows.filter(t => krwAmount(t) > 0).sort((a, b) => krwAmount(b) - krwAmount(a)).slice(0, 3);
+        const impRows = rows.filter(t => t.mood === 'impulse');
+        const impSum = impRows.reduce((a, t) => a + krwAmount(t), 0);
+        openModal(`<h3 style="margin-top:0">🏆 ${esc(cmd.rangeLabel)} 지출 순위</h3>
+          <div style="text-align:center;padding:8px 0 12px">
+            <div class="muted" style="font-size:12px">${cmd.startDate} ~ ${cmd.endDate} · 총 ${rows.length}건</div>
+            <div style="font-size:26px;font-weight:800;color:var(--exp);margin-top:4px">${won(total)}</div>
+          </div>
+          ${ranked.length ? ranked.slice(0, 5).map(([cat, info], i) => {
+            const pct = total > 0 ? Math.round((info.sum / total) * 100) : 0;
+            return `<div style="margin-bottom:10px">
+              <div style="display:flex;justify-content:space-between;align-items:center;font-size:14px;margin-bottom:4px">
+                <span><b>${medals[i] || (i + 1) + '위'} ${ICON[cat] || '🏷️'} ${esc(cat)}</b> <small class="muted">(${info.count}건 · ${pct}%)</small></span>
+                <b class="exp">${won(info.sum)}</b>
+              </div>
+              <div class="bar"><i style="width:${pct}%"></i></div>
+            </div>`;
+          }).join('') : '<div class="empty">해당 기간에 지출 내역이 없어요</div>'}
+          ${impRows.length ? `<div class="tip" style="margin-top:10px">😅 충동(아까움) 소비 <b>${impRows.length}건 · ${won(impSum)}</b>이 포함돼 있어요</div>` : ''}
+          ${topSingle.length ? `<div style="margin-top:12px"><small class="muted" style="font-weight:700">💸 가장 컸던 지출 TOP ${topSingle.length}</small>${topSingle.map(txRow).join('')}</div>` : ''}
+          <div class="btns" style="margin-top:14px"><button type="button" class="btn" id="vqTopClose">확인</button></div>`);
+        $('#vqTopClose').onclick = closeModal;
+        return;
+      }
       if (cmd.kind === 'querySpend') {
         if (cmd.targetType === 'savings') {
           const goals = S.goals || [];
@@ -4748,9 +4793,9 @@
         title: '질문·저축·설정도\n음성으로',
         sub: '오프라인에서도 바로 답해줘요.',
         cards: [
-          { ic: '📊', t: '기간별 지출 질문', d: '“지난달 식비 계산해줘”' },
-          { ic: '🏦', t: '저축만 따로 적립', d: '“일본 여행에 10만원 저축했어”' },
-          { ic: '💳', t: '카드 별명 · 고정비', d: '“삼성카드 별명 삼성이로 해줘”' }
+          { ic: '🏆', t: '과소비 · 지출 순위 질문', d: '“이번 달 뭐에 제일 많이 썼어?”' },
+          { ic: '📊', t: '기간별 지출 질문', d: '“지난달 식비” · “10~14일 지출 얼마야?”' },
+          { ic: '🏦', t: '저축 · 카드 별명 설정', d: '“10만원 저축했어” · “삼성카드 별명 삼성이”' }
         ],
         cta: '다음 →'
       },

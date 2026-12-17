@@ -821,14 +821,15 @@
     if (!s) return null;
     const now = ctx.now || new Date();
 
-    // 0) 음성 지출/수입/저축 조회 질문 (오프라인 로컬 계산)
-    // 예: "12월 10일부터 14일까지 총 지출 얼마야?", "지난달 식비 계산해줘", "지난달 식비", "오늘 지출"
+    // 0) 음성 지출/수입/저축 조회 & 과소비(지출 순위) 질문 (오프라인 로컬 계산)
+    // 예: "이번 달 뭐에 제일 많이 썼어?", "내가 이번달에 과하게 사용한 게 뭐가 있지?", "12월 10일부터 14일까지 총 지출 얼마야?", "지난달 식비"
     const expCatsForQuery = ctx.expenseCats || Object.keys(CATEGORIES);
+    const isTopSpendQuery = /(?:과하게|과소비|많이\s*(?:썼|쓴|나간|나갔|사용)|제일\s*많이|가장\s*많이|어디(?:에|서)\s*(?:돈|많이|이렇게)|뭐(?:에|에서)\s*(?:돈|많이|이렇게)|뭐가\s*(?:이렇게|제일|가장)\s*많이|지출\s*순위|소비\s*순위|탑\s*\d|top\s*\d)/i.test(s);
     const hasQueryPeriod = /(?:오늘|어제|그제|그저께|이번\s*주|금주|지난\s*주|저번\s*주|이번\s*달|이달|지난\s*달|저번\s*달|전\s*달|\d{1,2}\s*월|\d{1,2}\s*일\s*(?:부터|~|-)\s*\d{1,2}\s*일)/.test(s);
     const hasQueryCatOrType = /(?:지출|수입|소비|저축|내역|교통비|통신비)/.test(s) || expCatsForQuery.some(c => s.includes(c));
     const hasExplicitQueryWord = /(?:얼마(?:야|예요|에요|나|썼|냈|벌|들어왔|저축|모았)|총\s*(?:지출|수입|사용|소비|저축)|합계|계산\s*(?:해줘|해|좀)|알려\s*줘|얼마나\s*(?:썼|나갔|벌|모았)|보여\s*줘)/.test(s);
     const isShortQuery = hasQueryPeriod && hasQueryCatOrType && extractAmount(s).amount === 0;
-    if ((hasExplicitQueryWord || isShortQuery) && !/(?:설정|등록|추가|바꿔|변경)/.test(s)) {
+    if ((isTopSpendQuery || hasExplicitQueryWord || isShortQuery) && !/(?:설정|등록|추가|바꿔|변경)/.test(s)) {
       let startDate = null, endDate = null, rangeLabel = '';
       const curY = now.getFullYear(), curM = now.getMonth() + 1;
       const mkYmd = (y, m, d) => ymd(new Date(y, m - 1, d));
@@ -886,6 +887,9 @@
       }
       if (startDate > endDate) { const tmp = startDate; startDate = endDate; endDate = tmp; }
 
+      if (isTopSpendQuery) {
+        return { kind: 'queryTopSpend', startDate, endDate, rangeLabel };
+      }
       const targetType = /저축|적금|모았/.test(s) ? 'savings'
         : /수입|벌었|들어왔/.test(s) ? 'income'
           : 'expense';
