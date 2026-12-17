@@ -15,7 +15,12 @@
   --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px;
   --nav-safe-b:max(6px, calc(env(safe-area-inset-bottom,0px) - 10px));
   --font-scale:1;
+  --app-font:'Pretendard Variable','Pretendard','Malgun Gothic',system-ui,sans-serif;
 }
+:root[data-font="jua"]{--app-font:'Jua','SF Pro Rounded','Apple SD Gothic Neo',ui-rounded,sans-serif}
+:root[data-font="gowun"]{--app-font:'Gowun Dodum','Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+:root[data-font="gaegu"]{--app-font:'Gaegu','Apple SD Gothic Neo','Malgun Gothic',cursive,sans-serif}
+:root[data-font="system"]{--app-font:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
 @media (prefers-color-scheme:dark){
   :root[data-theme="auto"]{
     --bg:#151114; --surface:rgba(38,31,36,.68); --surface-solid:#241d22; --surface2:rgba(49,40,46,.76); --line:rgba(255,255,255,.10);
@@ -128,7 +133,7 @@
 html{overscroll-behavior-y:none}
 body{margin:0 auto;max-width:720px;background:var(--bg);color:var(--txt);min-height:100vh;position:relative;
   background-attachment:fixed;
-  font-family:'Pretendard Variable','Pretendard','Malgun Gothic',system-ui,sans-serif;
+  font-family:var(--app-font);
   font-size:15px;line-height:1.45;padding-bottom:calc(128px + var(--nav-safe-b));font-variant-numeric:tabular-nums}
 /* 은은한 앰비언트 오로라 배경 (배터리 절약을 위해 정적 그라데이션 유지) */
 body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;

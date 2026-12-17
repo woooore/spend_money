@@ -179,6 +179,7 @@
     const t = S.settings.theme;
     document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
     document.documentElement.dataset.accent = S.settings.accent || 'rose';
+    document.documentElement.dataset.font = S.settings.fontFamily || 'pretendard';
     const fs = Math.min(1.22, Math.max(0.9, Number(S.settings.fontScale) || 1));
     document.documentElement.style.setProperty('--font-scale', fs);
   }
@@ -376,6 +377,7 @@
     }
     if (ensureRecurringForMonth(curKey())) changed = true;
     if (changed) save();
+    if (typeof syncRecurringReminders === 'function') syncRecurringReminders();
   }
 
   // ---------- 렌더 ----------
@@ -1376,7 +1378,15 @@
         ['1.12', '크게'],
         ['1.22', '매우 크게']
       ].map(([val, label]) => `<button type="button" data-fs="${val}" class="${Math.abs((Number(S.settings.fontScale) || 1) - Number(val)) < 0.02 ? 'on i' : ''}">${label}</button>`).join('')}</div>
-      <p class="muted" style="margin:8px 0 0">화면이 깨지지 않는 범위(90%~122%) 안에서 글자 크기를 조절할 수 있어요.</p></div>
+      <p class="muted" style="margin:8px 0 12px">화면이 깨지지 않는 범위(90%~122%) 안에서 글자 크기를 조절할 수 있어요.</p>
+      <h3 style="margin-top:4px">✍️ 글씨체</h3>
+      <div class="chips" id="fontFamChips">${[
+        ['pretendard', '기본 (프리텐다드)', "'Pretendard Variable','Pretendard',sans-serif"],
+        ['jua', '둥근체 (주아)', "'Jua',ui-rounded,sans-serif"],
+        ['gowun', '고운돋움', "'Gowun Dodum',sans-serif"],
+        ['gaegu', '손글씨 (개구)', "'Gaegu',cursive,sans-serif"],
+        ['system', '시스템 기본', "-apple-system,system-ui,sans-serif"]
+      ].map(([id, lb, ff]) => `<button type="button" class="chip ${(S.settings.fontFamily || 'pretendard') === id ? 'on' : ''}" data-ff="${id}" style="font-family:${ff}">${lb}</button>`).join('')}</div></div>
     <div class="box"><h3>데이터 초기화</h3>
       <p class="muted" style="margin:0 0 8px">삭제 전 보안을 위해 비밀번호(또는 확인 문구)를 입력해야 해요.</p>
       <div class="btns"><button class="btn red" id="reset">모든 데이터 삭제</button></div></div>
@@ -1473,6 +1483,13 @@
       S.settings.fontScale = Math.min(1.22, Math.max(0.9, Number(b.dataset.fs) || 1));
       applyTheme(); save(); renderSettings();
       toast('🔠 글자 크기를 변경했어요!');
+    };
+    $('#fontFamChips').onclick = e => {
+      const b = e.target.closest('[data-ff]'); if (!b) return;
+      haptic(10);
+      S.settings.fontFamily = b.dataset.ff;
+      applyTheme(); save(); renderSettings();
+      toast('✍️ 글씨체를 변경했어요!');
     };
     $('#reset').onclick = () => {
       const doReset = () => {
@@ -3476,7 +3493,37 @@
     }
     return [S.settings.reminderTime || '21:00'];
   }
+  function syncRecurringReminders() {
+    const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
+    const activeRecs = (S.recurring || []).filter(r => r && r.active !== false);
+    if (dr && dr.scheduleRecurring) {
+      const items = activeRecs.map(r => {
+        const day = Math.min(28, Math.max(1, resolveRecurringDay(r)));
+        return {
+          id: r.id,
+          day,
+          title: '🔁 고정비 지출 자동 기록',
+          body: `${r.memo || r.category} ${won(r.amount)}이(가) 오늘(${day}일) 고정비로 기록됐어요.`
+        };
+      });
+      dr.scheduleRecurring({ items }).catch(() => { });
+    }
+    // 오늘(오전 9시 이후) 기록된 고정비가 있으면 앱 실행 시 1회 안내 토스트
+    const now = nowKST();
+    const todayS = Parser.ymd(now);
+    const seenKey = 'malkok.recToast.' + todayS;
+    if (now.getHours() >= 9 && !localStorage.getItem(seenKey)) {
+      const todayRecs = S.txs.filter(t => t.date === todayS && t.recurringId);
+      if (todayRecs.length) {
+        try { localStorage.setItem(seenKey, '1'); } catch (e) { }
+        const first = todayRecs[0];
+        const extra = todayRecs.length > 1 ? ` 외 ${todayRecs.length - 1}건` : '';
+        setTimeout(() => toast(`🔁 오늘 고정비 지출 기록됨: ${first.memo} ${won(first.amount)}${extra}`, 4500), 800);
+      }
+    }
+  }
   function syncDailyReminder(showFeedback, customMsg) {
+    syncRecurringReminders();
     const dr = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DailyReminder;
     const enabled = S.settings.reminderEnabled !== false;
     const times = getReminderTimes();
@@ -4436,49 +4483,49 @@
       {
         hero: true,
         title: '안녕하세요.',
-        sub: '말로 콕 집어서 기록하는 똑똑한 가계부, 말콕입니다.\n시작하기 전에 핵심 기능을 차근차근 알려드릴게요.',
+        sub: '말로 콕 집어 기록하는 가계부, 말콕입니다.',
         cta: '사용법 보기 →'
       },
       {
         icon: '🎤',
-        title: '말 한마디로\n1초 만에 기록해요',
-        sub: '일상 말투 그대로 말하면 금액·날짜·카테고리·카드까지 자동 분류됩니다.',
+        title: '말 한마디로\n1초 기록',
+        sub: '일상 말투로 말하면 자동 분류돼요.',
         cards: [
-          { ic: '🍜', t: '“떡볶이 만원 현금, 카페 오천원”', d: '여러 건을 한 번에 말해도 자동으로 나눠서 저장해요' },
-          { ic: '🤝', t: '“회식 10만원 4명 더치페이할거야”', d: '내 실제 부담금(25,000원)만 통계와 예산에 반영해요' },
-          { ic: '💱', t: '“점심 25달러 · 라멘 1200엔”', d: '달러·불·엔·위안·유로 외화도 원화와 섞이지 않게 따로 기록해요' }
+          { ic: '🍜', t: '다건 자동 분리', d: '“떡볶이 만원, 카페 오천원”' },
+          { ic: '🤝', t: '더치페이 내 몫 계산', d: '“회식 10만원 4명 더치페이”' },
+          { ic: '💱', t: '외화 분리 기록', d: '“점심 25달러 · 라멘 1200엔”' }
         ],
         cta: '다음 →'
       },
       {
         icon: '🗣️',
-        title: '질문·저축·카드 별명도\n모두 음성으로!',
-        sub: '기록뿐만 아니라 조회와 설정도 말로 바로 처리할 수 있어요.',
+        title: '질문·저축·설정도\n음성으로',
+        sub: '오프라인에서도 바로 답해줘요.',
         cards: [
-          { ic: '📊', t: '“12월 10일부터 14일까지 총 지출 얼마야?”', d: '“지난달 식비 계산해줘” 등 오프라인에서도 바로 합계를 알려줘요' },
-          { ic: '🏦', t: '“일본 여행에 10만원 저축했어”', d: '저축은 지출·수입과 분리해서 저축 목표에만 깔끔하게 적립해요' },
-          { ic: '💳', t: '“삼성카드 별명을 삼성이로 해줘”', d: '카드 별명, 고정비(“매달 14일 보험비 10만원”), 예산까지 말로 설정!' }
+          { ic: '📊', t: '기간별 지출 질문', d: '“지난달 식비 계산해줘”' },
+          { ic: '🏦', t: '저축만 따로 적립', d: '“일본 여행에 10만원 저축했어”' },
+          { ic: '💳', t: '카드 별명 · 고정비', d: '“삼성카드 별명 삼성이로 해줘”' }
         ],
         cta: '다음 →'
       },
       {
         icon: '📷',
-        title: '오프라인 영수증 스캔 &\n1초 원터치 기록',
-        sub: '비행기 모드에서도 영수증을 읽고, 자주 쓰는 지출은 탭 한 번으로 끝내세요.',
+        title: '영수증 스캔 &\n원터치 · 알림',
+        sub: '오프라인에서도 빠르게 기록해요.',
         cards: [
-          { ic: '🧾', t: '오프라인 온디바이스 영수증 OCR', d: '인터넷이 없어도 기기 내장 AI가 영수증 금액·상호·날짜를 읽어와요' },
-          { ic: '⚡', t: '1초 원터치 즐겨찾기', d: '아메리카노·지하철 등 자주 쓰는 항목을 등록해 한 번에 기록해요' },
-          { ic: '👈', t: '부드러운 손가락 제스처', d: '달력 좌우 넘김, 하단 탭 드래그 이동, 왼쪽 끝 스와이프로 닫기까지!' }
+          { ic: '🧾', t: '오프라인 영수증 OCR', d: '사진 한 장으로 금액·상호 인식' },
+          { ic: '⚡', t: '1초 원터치 즐겨찾기', d: '자주 쓰는 항목 탭 한 번에 기록' },
+          { ic: '🔁', t: '고정비 오전 9시 알림', d: '결제일 자동 기록 + 알림 안내' }
         ],
         cta: '다음 →'
       },
       {
         icon: '🌟',
-        title: '나만의 굿 소비 · 통계 ·\n가족 공유까지 한눈에',
-        sub: '내 소비 습관에 맞춰 기준을 정하고 안전하게 관리하세요.',
+        title: '나만의 굿 소비 &\n안전한 공유',
+        sub: '글씨체·크기·잠금까지 내 취향대로.',
         cards: [
-          { ic: '🎯', t: '일·주·월 단위 굿 소비 기준', d: '하루 2만원, 주 10만원, 월 50만원 등 내 기준으로 연속 기록에 도전해요' },
-          { ic: '👨‍👩‍👧', t: '가족(부부) 공동 가계부 & 잠금', d: '지출·수입만 안전하게 공유하고, PIN·Face ID·글자 크기 조절까지 지원해요' }
+          { ic: '🎯', t: '일·주·월 굿 소비', d: '내가 정한 한도로 연속 기록 도전' },
+          { ic: '👨‍👩‍👧', t: '가족 공유 & PIN 잠금', d: '내역만 안전하게 공유하고 보호' }
         ],
         cta: fromSettings ? '닫고 가계부로 돌아가기' : '로그인 · 회원가입하고 시작하기',
         isLast: true

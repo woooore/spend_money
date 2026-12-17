@@ -2,12 +2,14 @@ import UIKit
 import Capacitor
 import Vision
 import ImageIO
+import UserNotifications
 
 class BridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(NativeSpeechPlugin())
         bridge?.registerPluginInstance(OfflineOcrPlugin())
+        bridge?.registerPluginInstance(DailyReminderPlugin())
     }
 }
 
@@ -122,6 +124,117 @@ public class OfflineOcrPlugin: CAPPlugin, CAPBridgedPlugin {
                 try handler.perform([request])
             } catch {
                 call.reject("이미지 분석 오류: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
+@objc(DailyReminderPlugin)
+public class DailyReminderPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "DailyReminderPlugin"
+    public let jsName = "DailyReminder"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "schedule", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "testNow", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "scheduleRecurring", returnType: CAPPluginReturnPromise)
+    ]
+
+    private func ensurePermission(_ done: @escaping (Bool) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                done(true)
+            } else if settings.authorizationStatus == .notDetermined {
+                center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                    done(granted)
+                }
+            } else {
+                done(false)
+            }
+        }
+    }
+
+    @objc func schedule(_ call: CAPPluginCall) {
+        let times = call.getArray("times", String.self) ?? []
+        ensurePermission { granted in
+            if !granted {
+                call.reject("알림 권한이 허용되지 않았어요")
+                return
+            }
+            let center = UNUserNotificationCenter.current()
+            let ids = (0..<10).map { "malkok_daily_\($0)" }
+            center.removePendingNotificationRequests(withIdentifiers: ids)
+            for (idx, t) in times.prefix(10).enumerated() {
+                let parts = t.split(separator: ":")
+                guard parts.count >= 2, let h = Int(parts[0]), let m = Int(parts[1]) else { continue }
+                let content = UNMutableNotificationContent()
+                content.title = "말콕 · 오늘 가계부 작성하셨나요?"
+                content.body = "오늘 쓴 지출을 음성으로 3초 만에 기록해 보세요!"
+                content.sound = .default
+                var dc = DateComponents()
+                dc.hour = max(0, min(23, h))
+                dc.minute = max(0, min(59, m))
+                let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
+                let req = UNNotificationRequest(identifier: "malkok_daily_\(idx)", content: content, trigger: trigger)
+                center.add(req, withCompletionHandler: nil)
+            }
+            call.resolve(["ok": true, "count": times.count])
+        }
+    }
+
+    @objc func cancel(_ call: CAPPluginCall) {
+        let ids = (0..<10).map { "malkok_daily_\($0)" }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        call.resolve(["ok": true])
+    }
+
+    @objc func testNow(_ call: CAPPluginCall) {
+        ensurePermission { granted in
+            if !granted {
+                call.reject("알림 권한이 필요해요")
+                return
+            }
+            let content = UNMutableNotificationContent()
+            content.title = "말콕 · 알림 테스트"
+            content.body = "매일 알림 및 고정비 알림이 정상적으로 동작해요!"
+            content.sound = .default
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
+            let req = UNNotificationRequest(identifier: "malkok_test_now", content: content, trigger: trigger)
+            UNUserNotificationCenter.current().add(req) { _ in call.resolve() }
+        }
+    }
+
+    @objc func scheduleRecurring(_ call: CAPPluginCall) {
+        let items = call.getArray("items", JSObject.self) ?? []
+        ensurePermission { granted in
+            if !granted {
+                call.resolve(["ok": false, "count": 0])
+                return
+            }
+            let center = UNUserNotificationCenter.current()
+            center.getPendingNotificationRequests { pending in
+                let oldIds = pending.map { $0.identifier }.filter { $0.hasPrefix("malkok_rec_") }
+                if !oldIds.isEmpty {
+                    center.removePendingNotificationRequests(withIdentifiers: oldIds)
+                }
+                for (idx, it) in items.prefix(30).enumerated() {
+                    let day = max(1, min(28, (it["day"] as? Int) ?? 1))
+                    let title = (it["title"] as? String) ?? "🔁 고정비 지출 자동 기록"
+                    let body = (it["body"] as? String) ?? "고정비가 오늘 자동으로 기록됐어요."
+                    let content = UNMutableNotificationContent()
+                    content.title = title
+                    content.body = body
+                    content.sound = .default
+                    var dc = DateComponents()
+                    dc.day = day
+                    dc.hour = 9
+                    dc.minute = 0
+                    let trigger = UNCalendarNotificationTrigger(dateMatching: dc, repeats: true)
+                    let req = UNNotificationRequest(identifier: "malkok_rec_\(idx)", content: content, trigger: trigger)
+                    center.add(req, withCompletionHandler: nil)
+                }
+                call.resolve(["ok": true, "count": items.count])
             }
         }
     }

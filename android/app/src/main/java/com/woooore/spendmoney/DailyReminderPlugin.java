@@ -107,4 +107,24 @@ public class DailyReminderPlugin extends Plugin {
             call.reject("알림 권한이 필요해요");
         }
     }
+
+    @PluginMethod
+    public void scheduleRecurring(PluginCall call) {
+        JSArray arr = call.getArray("items");
+        String jsonStr = arr != null ? arr.toString() : "[]";
+        Context ctx = getContext();
+        SharedPreferences sp = ctx.getSharedPreferences(DailyReminderReceiver.PREF_NAME, Context.MODE_PRIVATE);
+        sp.edit().putString(DailyReminderReceiver.KEY_RECURRING, jsonStr).apply();
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        DailyReminderReceiver.scheduleAllRecurring(ctx, jsonStr);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("count", arr != null ? arr.length() : 0);
+        call.resolve(ret);
+    }
 }
