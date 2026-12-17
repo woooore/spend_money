@@ -1300,9 +1300,9 @@
     const remOn = S.settings.reminderEnabled !== false;
     const remTimes = getReminderTimes();
     const fam = S.family;
-    el.innerHTML = `<div class="box"><h3>🎤 음성 입력 예시 · 사용 가이드</h3>
-      <p class="muted" style="line-height:1.6">"떡볶이 만원 현금으로 먹고 카페 오천원 썼어" (다건 자동 분리)<br>"회식 10만원 4명이서 더치페이할거야" (더치페이 내 몫 계산)<br>"12월 10일부터 14일까지 총 지출 얼마야?" (오프라인 음성 조회)<br>"지난달 식비 계산해줘" (기간·카테고리별 즉시 합계)<br>"일본 여행에 10만원 저축했어" (지출·수입과 분리해 저축 적립)<br>"나 삼성카드 쓰는데 별명을 삼성이로 해줘" (카드 별명 등록)<br>"매달 14일 보험비 10만원 있어" (고정비 자동 등록)<br>"점심 25달러" · "라멘 1200엔" (외화 분리 기록)<br>"식비 예산 50만원 설정" · "일본 여행 100만원 목표 설정"</p>
-      <div class="btns" style="margin-top:8px">
+    el.innerHTML = `<div class="box"><h3>🎤 음성 입력 가이드</h3>
+      <p class="muted" style="margin:0 0 8px;line-height:1.5">말 한마디로 기록·더치페이·저축·고정비·기간별 조회까지 바로 처리해요.<br>예) “점심 만원, 카페 오천원” · “지난달 식비 얼마야?”</p>
+      <div class="btns" style="margin-top:6px">
         <button class="btn gray" id="replayIntro">✨ 시작 안내 다시 보기</button>
         <button class="btn gray" id="replayOnboard">🎤 음성 튜토리얼</button>
       </div></div>
