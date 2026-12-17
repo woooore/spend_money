@@ -802,21 +802,22 @@
       $('#lsDel').onclick = () => {
         const ids = [...listSelected];
         if (!ids.length) return;
-        if (!confirm(`선택한 ${ids.length}건의 내역을 삭제할까요?`)) return;
-        S.recurringSkips ||= [];
-        const idSet = new Set(ids);
-        S.txs.forEach(t => {
-          if (idSet.has(t.id) && t.recurringId && t.recurringMonth) {
-            const sk = t.recurringId + ':' + t.recurringMonth;
-            if (!S.recurringSkips.includes(sk)) S.recurringSkips.push(sk);
-          }
-        });
-        S.txs = S.txs.filter(t => !idSet.has(t.id));
-        listSelectMode = false;
-        listSelected.clear();
-        save(); render();
-        haptic(20);
-        toast(`🗑️ ${ids.length}건의 내역을 삭제했어요`);
+        openConfirmModal('내역 삭제 확인', `선택한 ${ids.length}건의 내역을 삭제할까요?`, '삭제하기', () => {
+          S.recurringSkips ||= [];
+          const idSet = new Set(ids);
+          S.txs.forEach(t => {
+            if (idSet.has(t.id) && t.recurringId && t.recurringMonth) {
+              const sk = t.recurringId + ':' + t.recurringMonth;
+              if (!S.recurringSkips.includes(sk)) S.recurringSkips.push(sk);
+            }
+          });
+          S.txs = S.txs.filter(t => !idSet.has(t.id));
+          listSelectMode = false;
+          listSelected.clear();
+          save(); render();
+          haptic(20);
+          toast(`🗑️ ${ids.length}건의 내역을 삭제했어요`);
+        }, true);
       };
       box.querySelectorAll('[data-txbox]').forEach(el => {
         el.onclick = () => {
@@ -1303,35 +1304,28 @@
         .catch(e => { el.innerHTML = `<div class="box"><h3>🛡️ 관리자 · 사용자 DB</h3><div class="tip">${esc(e.message)}</div><div class="btns"><button class="btn" id="admRetry">다시 불러오기</button></div></div>`; $('#admRetry').onclick = () => { adminCache = null; renderAdmin(); }; });
       return;
     }
-    const st = adminCache.stats || { userCount: 0, familyCount: 0, totalTxs: 0 };
+    const st = adminCache.stats || { userCount: 0, familyCount: 0 };
     const q = adminQuery.trim().toLowerCase();
-    const users = (adminCache.users || []).filter(u => !q || `${u.username} ${u.realName} ${u.phone} ${u.familyCode}`.toLowerCase().includes(q));
-    const fams = adminCache.families || [];
+    const users = (adminCache.users || []).filter(u => !q || String(u.username || '').toLowerCase().includes(q));
     el.innerHTML = `<div class="box">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-        <h3 style="margin:0">🛡️ 관리자 · 사용자 DB</h3>
+        <h3 style="margin:0">🛡️ 관리자 · 회원 현황</h3>
         <button type="button" class="chip" id="admRefresh">🔄 새로고침</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:12px">
+      <p class="muted" style="margin:0 0 10px;font-size:12.5px">개인정보 보호를 위해 회원의 지출·수입 내역, 금액, 전화번호 등은 표시하지 않습니다.</p>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;text-align:center;margin-bottom:12px">
         <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">전체 회원</small><div style="font-size:18px;font-weight:700">${st.userCount}명</div></div>
-        <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">전체 내역</small><div style="font-size:18px;font-weight:700">${st.totalTxs}건</div></div>
         <div style="background:var(--surface2);padding:10px;border-radius:12px"><small class="muted">가족 방</small><div style="font-size:18px;font-weight:700">${st.familyCount}개</div></div>
       </div>
-      <input id="admQ" placeholder="🔍 아이디·이름·전화번호·가족코드 검색" value="${esc(adminQuery)}" style="margin-bottom:10px">
+      <input id="admQ" placeholder="🔍 아이디 검색" value="${esc(adminQuery)}" style="margin-bottom:10px">
       ${users.length ? users.map(u => `<div class="tx" style="cursor:default">
         <div class="ic">${u.role === 'admin' ? '🛡️' : '👤'}</div>
         <div class="mid">
-          <div><b>${esc(u.username)}</b>${u.realName ? ` (${esc(u.realName)})` : ''}${u.role === 'admin' ? '<span class="badge">관리자</span>' : ''}${u.familyCode ? `<span class="badge">👨‍👩‍👧${esc(u.familyCode)}</span>` : ''}</div>
-          <small>${u.phone ? esc(u.phone) + ' · ' : ''}${u.birthdate ? esc(u.birthdate) + ' · ' : ''}내역 ${u.txCount}건 · 카드 ${u.cardCount}장</small>
+          <div><b>${esc(u.username)}</b>${u.role === 'admin' ? '<span class="badge">관리자</span>' : ''}</div>
+          ${u.createdAt ? `<small>가입일 ${new Date(u.createdAt).toISOString().slice(0, 10)}</small>` : ''}
         </div>
-        <div class="amt exp" style="font-size:13px">${won(u.totalExpense)}</div>
       </div>`).join('') : '<div class="empty">검색 결과가 없어요</div>'}
-    </div>
-    ${fams.length ? `<div class="box"><h3>👨‍👩‍👧 가족 방 목록 (${fams.length})</h3>${fams.map(f => `<div class="tx" style="cursor:default">
-      <div class="ic">🏠</div>
-      <div class="mid"><div><b>${esc(f.name)}</b> <span class="badge">${esc(f.code)}</span></div>
-      <small>${f.members.map(m => `${esc(m.emoji || '👤')}${esc(m.displayName)}`).join(', ')} · 공동 내역 ${f.txCount}건</small></div>
-    </div>`).join('')}</div>` : ''}`;
+    </div>`;
     $('#admRefresh').onclick = () => { haptic(10); adminCache = null; renderAdmin(); };
     $('#admQ').oninput = e => { adminQuery = e.target.value; renderAdmin(); const inp = $('#admQ'); if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } };
   }
@@ -1643,6 +1637,16 @@
     $('#modalBox').innerHTML = html;
     $('#modal').classList.toggle('centered', !!centered);
     $('#modal').classList.remove('hidden');
+  };
+  const openConfirmModal = (title, desc, okLabel, onOk, isDanger = false) => {
+    openModal(`<h3 style="margin-top:0">${esc(title)}</h3>
+      <p class="muted" style="margin:0 0 14px;line-height:1.5">${esc(desc)}</p>
+      <div class="btns">
+        <button type="button" class="btn gray" id="cfmCancel">취소</button>
+        <button type="button" class="btn ${isDanger ? 'red' : ''}" id="cfmOk">${esc(okLabel || '확인')}</button>
+      </div>`, true);
+    $('#cfmCancel').onclick = closeModal;
+    $('#cfmOk').onclick = () => { closeModal(); if (onOk) onOk(); };
   };
   $('#modal').onclick = e => { if (e.target.id === 'modal' && !$('#modal').classList.contains('centered')) closeModal(); };
   // iOS 왼쪽 끝에서 오른쪽으로 스와이프(뒤로가기 제스처)로 모달·음성시트 닫기
