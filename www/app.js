@@ -178,7 +178,8 @@
   function applyTheme() {
     const t = S.settings.theme;
     document.documentElement.dataset.theme = (t === 'dark' || t === 'auto') ? t : 'light';
-    document.documentElement.dataset.accent = S.settings.accent || 'rose';
+    document.documentElement.dataset.accent = S.settings.accent || 'blue';
+    document.documentElement.dataset.bg = S.settings.bgStyle || 'gray';
     document.documentElement.dataset.font = S.settings.fontFamily || 'pretendard';
     const fs = Math.min(1.22, Math.max(0.9, Number(S.settings.fontScale) || 1));
     document.documentElement.style.setProperty('--font-scale', fs);
@@ -476,7 +477,7 @@
     const moodBadge = t.mood === 'impulse' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--exp)">😅아까움</span>' : (t.mood === 'good' ? '<span class="badge" style="margin-left:0;margin-right:4px;color:var(--inc)">👍잘씀</span>' : '');
     const memBadge = (getFamilyMembers().length >= 2 && t.memberName) ? `<span class="badge" style="margin-left:0;margin-right:4px">${esc(t.memberEmoji || '👤')}${esc(t.memberName)}</span>` : '';
     const splitSub = isSplit ? ` · 결제 ${fmtTxAmt(t.amount, t.currency)}` : '';
-    return `<div class="tx" data-id="${t.id}"><div class="ic">${ICON[t.category] || '💸'}</div>
+    return `<div class="tx" data-id="${t.id}"><div class="ic" data-c="${esc(t.category || '')}">${ICON[t.category] || '💸'}</div>
       <div class="mid"><div>${memBadge}${t.recurringId ? '<span class="badge" style="margin-left:0;margin-right:4px">🔁고정</span>' : ''}${splitBadge}${moodBadge}${esc(t.memo || t.category)}</div><small>${t.category}${pay ? ' · ' + esc(pay) : ''}${feeTxt}${splitSub}${t.date ? ' · ' + t.date.slice(5) : ''}</small></div>
       <div class="amt ${t.type === 'income' ? 'inc' : 'exp'}">${t.type === 'income' ? '+' : '-'}${fmtTxAmt(eff, t.currency)}</div></div>`;
   }
@@ -777,7 +778,7 @@
       if (t.date !== last) {
         last = t.date;
         const day = S.txs.filter(x => x.date === t.date && (mf === 'all' || x.memberId === mf));
-        h += `<div class="dayhdr"><span>${t.date.slice(5)} (${'일월화수목금토'[new Date(t.date).getDay()]})</span><span>-${won(day.filter(x => x.type === 'expense').reduce((a, x) => a + krwAmount(x), 0))}</span></div>`;
+        h += `<div class="dayhdr"><span>${+t.date.slice(8, 10)}일 ${'일월화수목금토'[new Date(t.date).getDay()]}요일</span><span>-${won(day.filter(x => x.type === 'expense').reduce((a, x) => a + krwAmount(x), 0))}</span></div>`;
       }
       const isSel = listSelectMode && listSelected.has(t.id);
       const selStyle = isSel ? 'border-color:var(--accent);background:var(--accent-soft);' : '';
@@ -1561,14 +1562,21 @@
       <p class="muted" style="margin:8px 0 12px">기본은 밝은 화면이에요. '시스템에 맞게'를 선택하면 휴대폰 설정에 따라 자동 전환돼요.</p>
       <h3 style="margin-top:4px">🎨 테마 색상</h3>
       <div class="accent-grid" id="accentGrid">${[
+        ['blue', '애플 블루', '#3478f6'],
         ['rose', '로즈 핑크', '#f0627f'],
-        ['blue', '오션 블루', '#2f7cf6'],
         ['green', '포레스트', '#189c6a'],
         ['slate', '모노 블랙', '#22262e'],
         ['violet', '바이올렛', '#7c5cff'],
         ['amber', '웜 앰버', '#e07a24']
-      ].map(([id, name, col]) => `<button type="button" class="accent-opt ${(S.settings.accent || 'rose') === id ? 'on' : ''}" data-ac="${id}"><i class="accent-dot" style="background:${col}"></i><span>${name}</span></button>`).join('')}</div>
+      ].map(([id, name, col]) => `<button type="button" class="accent-opt ${(S.settings.accent || 'blue') === id ? 'on' : ''}" data-ac="${id}"><i class="accent-dot" style="background:${col}"></i><span>${name}</span></button>`).join('')}</div>
       <p class="muted" style="margin:8px 0 12px">가족 연동 중에도 각자 원하는 색상으로 따로 쓸 수 있어요.</p>
+      <h3 style="margin-top:4px">🖼️ 배경</h3>
+      <div class="seg" id="bgStyleSeg">${[
+        ['gray', '애플 그레이'],
+        ['white', '화이트'],
+        ['tint', '테마색 은은하게']
+      ].map(([id, label]) => `<button type="button" data-bgs="${id}" class="${(S.settings.bgStyle || 'gray') === id ? 'on i' : ''}">${label}</button>`).join('')}</div>
+      <p class="muted" style="margin:8px 0 12px">기본은 연한 회색 배경 위에 흰 카드예요. 다크 모드에서는 자동으로 어둡게 바뀌어요.</p>
       <h3 style="margin-top:4px">🔠 글자 크기</h3>
       <div class="seg" id="fontScaleSeg">${[
         ['0.9', '작게'],
@@ -1674,6 +1682,13 @@
       S.settings.accent = b.dataset.ac;
       applyTheme(); save(); renderSettings();
       toast('🎨 테마 색상을 변경했어요!');
+    };
+    $('#bgStyleSeg').onclick = e => {
+      const b = e.target.closest('[data-bgs]'); if (!b) return;
+      haptic(10);
+      S.settings.bgStyle = b.dataset.bgs;
+      applyTheme(); save(); renderSettings();
+      toast('🖼️ 배경을 변경했어요!');
     };
     $('#fontScaleSeg').onclick = e => {
       const b = e.target.closest('[data-fs]'); if (!b) return;
@@ -4841,17 +4856,18 @@
       const s = slides[idx];
       const dots = slides.map((_, i) => `<i class="${i === idx ? 'on' : ''}"></i>`).join('');
       const bodyHtml = s.hero
-        ? `<div class="wi-slide">
+        ? `<div class="wi-slide wi-hero">
             <img class="wi-logo" src="logo.png" alt="말콕" onerror="this.style.display='none'">
             <h1 class="wi-hello">${esc(s.title)}</h1>
             <p class="wi-sub">${esc(s.sub).replace(/\n/g, '<br>')}</p>
           </div>`
         : `<div class="wi-slide">
-            <div style="font-size:40px;margin-bottom:10px">${s.icon}</div>
+            <div class="wi-icon">${s.icon}</div>
             <h2 class="wi-title">${esc(s.title).replace(/\n/g, '<br>')}</h2>
             <p class="wi-sub">${esc(s.sub).replace(/\n/g, '<br>')}</p>
             <div class="wi-cards">${(s.cards || []).map(c => `<div class="wi-card"><div class="wi-ic">${c.ic}</div><div><b>${esc(c.t)}</b><small>${esc(c.d)}</small></div></div>`).join('')}</div>
           </div>`;
+      el.classList.toggle('wi-hero-on', !!s.hero);
       el.innerHTML = `
         <div class="wi-top">
           ${!s.isLast ? `<button type="button" class="wi-skip" id="wiSkip">${fromSettings ? '닫기' : 'Skip'}</button>` : ''}
