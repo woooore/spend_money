@@ -1525,7 +1525,22 @@
         : `<p class="muted" style="margin:0 0 8px">앱을 열 때 4자리 PIN 번호 또는 등록된 지문/Face ID로 안전하게 잠글 수 있어요.</p>
            <div class="btns" style="margin-top:4px"><button type="button" class="btn" id="sLockOn">🔒 4자리 PIN 잠금 설정</button></div>`}
     </div>
-    ${isIOS ? '' : `<div class="box"><h3>📲 결제 · 입금 알림(푸시·문자) 자동 기록</h3>
+    ${isIOS ? `<div class="box"><h3>📲 결제 문자 · Apple Pay 자동 기록</h3>
+      <p class="muted" style="margin:0 0 8px">아이폰 기본 <b>[단축어 → 자동화]</b>에 한 번만 연결해 두면 카드·은행 결제 문자와 Apple Pay 결제 시 앱을 켜지 않아도 자동으로 기록돼요.</p>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 💳 결제 · 출금 자동 기록
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sPayAutoInc" style="width:auto" ${payAutoIncOn ? 'checked' : ''}> 💰 입금 자동 기록
+      </label>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;color:var(--txt);font-size:14px">
+        <input type="checkbox" id="sPayAutoSelf" style="width:auto" ${payAutoSelfOn ? 'checked' : ''}> 🔄 내 계좌 간 이체 자동 제외 <small class="muted">(30초 내 같은 금액 출금↔입금)</small>
+      </label>
+      <div class="btns" style="margin-top:4px;flex-wrap:wrap">
+        <button type="button" class="btn" id="openIosShortcutGuide">⚡ 아이폰 자동화 연결 방법</button>
+        <button type="button" class="btn gray" id="pastePaySmsBtn">📋 복사한 문자 기록</button>
+        ${isAdminUser() ? '<button type="button" class="btn gray" id="testPayNotif">🧪 테스트</button>' : ''}
+      </div></div>` : `<div class="box"><h3>📲 결제 · 입금 알림(푸시·문자) 자동 기록</h3>
       <p class="muted" style="margin:0 0 8px">카드사·은행·토스·카카오페이 알림이 오면 결제·출금·입금을 자동으로 읽어 1초 만에 기록해요.</p>
       <label style="display:flex;align-items:center;gap:8px;margin:0 0 8px;color:var(--txt);font-size:14px">
         <input type="checkbox" id="sPayAuto" style="width:auto" ${payAutoOn ? 'checked' : ''}> 💳 결제 · 출금 알림 자동 기록
@@ -1668,6 +1683,14 @@
     if ($('#sPayAutoInc')) $('#sPayAutoInc').onchange = e => { S.settings.payAutoIncomeEnabled = e.target.checked; save(); toast(e.target.checked ? '입금 알림 자동 기록을 켰어요' : '입금 알림 자동 기록을 껐어요'); };
     if ($('#sPayAutoSelf')) $('#sPayAutoSelf').onchange = e => { S.settings.payAutoSelfTransferIgnore = e.target.checked; save(); toast(e.target.checked ? '내 계좌 간 이체 자동 제외를 켰어요 🔄' : '내 계좌 간 이체 자동 제외를 껐어요'); };
     if ($('#testPayNotif')) $('#testPayNotif').onclick = openPayAutoTestModal;
+    if ($('#openIosShortcutGuide')) $('#openIosShortcutGuide').onclick = openIosShortcutGuideModal;
+    if ($('#pastePaySmsBtn')) $('#pastePaySmsBtn').onclick = async () => {
+      try {
+        const txt = (await navigator.clipboard.readText() || '').trim();
+        if (txt && handleIncomingPaymentNotification({ title: '클립보드 결제문자', body: txt }, true)) return;
+      } catch (e) { }
+      openPayAutoTestModal();
+    };
     if (hasNativePayAuto) {
       $('#openNotifPerm').onclick = () => window.Capacitor.Plugins.PaymentAuto.openSettings().catch(e => toast(e.message));
       window.Capacitor.Plugins.PaymentAuto.isEnabled().then(r => {
@@ -3607,6 +3630,34 @@
       save(); t.classList.add('hidden'); render();
     };
     return true;
+  }
+
+  function openIosShortcutGuideModal() {
+    openModal(`<h3 style="margin-top:0">⚡ 아이폰 결제 문자 · Apple Pay 자동 기록</h3>
+      <p class="muted" style="margin:0 0 10px;line-height:1.5">아이폰은 애플 보안 정책상 <b>기본 [단축어] 앱의 자동화</b>를 연결해 결제 문자를 백그라운드에서 자동 수집합니다. (최초 1회 · 1분 소요)</p>
+      <div class="box" style="padding:12px;margin-bottom:10px;background:var(--surface2)">
+        <b style="font-size:13.5px">📩 1. 카드·은행 결제 문자 자동화</b>
+        <ol style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6">
+          <li>아이폰 기본 <b>단축어</b> 앱 → 하단 <b>[자동화]</b> 탭 → 우측 상단 <b>[+]</b></li>
+          <li><b>[메시지]</b> 선택 → <b>메시지 포함</b>에 <code>원</code> 입력 → <b>[즉시 실행]</b> 체크 후 다음</li>
+          <li><b>[새로운 빈 자동화]</b> → 동작 검색에서 <b>말콕</b> 검색</li>
+          <li><b>[말콕에 결제 문자·알림 자동 기록]</b> 선택 후, 파란색 <code>결제 문자 또는 거래 내용</code> 칸을 길게 눌러 <b>[단축어 입력]</b> 선택 → 완료!</li>
+        </ol>
+      </div>
+      <div class="box" style="padding:12px;margin-bottom:12px;background:var(--surface2)">
+        <b style="font-size:13.5px">💳 2. Apple Pay(지갑) 결제 자동화 (선택)</b>
+        <p class="muted" style="margin:4px 0 0;font-size:12.5px;line-height:1.55">자동화 <b>[+] → [거래]</b> 선택 → 카드 체크 & <b>[즉시 실행]</b> → <b>[말콕에 결제 문자·알림 자동 기록]</b> 동작을 추가하고 가맹점·금액을 넣으면 Apple Pay 결제 즉시 기록돼요.</p>
+      </div>
+      <div class="btns">
+        <button type="button" class="btn gray" id="iosScClose">닫기</button>
+        <button type="button" class="btn" id="iosScOpen">⚡ 단축어 앱 열기</button>
+      </div>`);
+    $('#iosScClose').onclick = closeModal;
+    $('#iosScOpen').onclick = () => {
+      const pa = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.PaymentAuto;
+      if (pa && pa.openSettings) pa.openSettings().catch(() => { });
+      else location.href = 'shortcuts://';
+    };
   }
 
   function openPayAutoTestModal() {

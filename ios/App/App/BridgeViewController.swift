@@ -4,6 +4,7 @@ import Vision
 import ImageIO
 import UserNotifications
 import LocalAuthentication
+import AppIntents
 
 class BridgeViewController: CAPBridgeViewController {
     override open func capacitorDidLoad() {
@@ -12,6 +13,7 @@ class BridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(OfflineOcrPlugin())
         bridge?.registerPluginInstance(DailyReminderPlugin())
         bridge?.registerPluginInstance(BiometricLockPlugin())
+        bridge?.registerPluginInstance(PaymentAutoPlugin())
     }
 }
 
@@ -285,5 +287,183 @@ public class BiometricLockPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
             }
         }
+    }
+}
+
+extension Notification.Name {
+    static let malkokPaymentReceived = Notification.Name("malkokPaymentReceived")
+}
+
+public enum PaymentAutoStore {
+    private static let storageKey = "malkok_pending_payments_v1"
+    private static let lock = NSLock()
+
+    @discardableResult
+    public static func enqueue(title: String, body: String) -> [String: Any]? {
+        let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanBody.isEmpty else { return nil }
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ts = Int64(Date().timeIntervalSince1970 * 1000)
+        let item: [String: Any] = [
+            "id": "ios_\(ts)_\(Int.random(in: 1000...9999))",
+            "title": cleanTitle.isEmpty ? "아이폰 자동기록" : cleanTitle,
+            "body": cleanBody,
+            "timestamp": ts
+        ]
+        lock.lock()
+        var list = (UserDefaults.standard.array(forKey: storageKey) as? [[String: Any]]) ?? []
+        list.append(item)
+        if list.count > 100 {
+            list = Array(list.suffix(100))
+        }
+        UserDefaults.standard.set(list, forKey: storageKey)
+        lock.unlock()
+
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .malkokPaymentReceived, object: nil, userInfo: item)
+        }
+        return item
+    }
+
+    public static func drain() -> [[String: Any]] {
+        lock.lock()
+        defer { lock.unlock() }
+        let list = (UserDefaults.standard.array(forKey: storageKey) as? [[String: Any]]) ?? []
+        UserDefaults.standard.removeObject(forKey: storageKey)
+        return list
+    }
+
+    public static func removeById(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var list = (UserDefaults.standard.array(forKey: storageKey) as? [[String: Any]]) ?? []
+        list.removeAll { ($0["id"] as? String) == id }
+        UserDefaults.standard.set(list, forKey: storageKey)
+    }
+
+    @discardableResult
+    public static func handleIncomingURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "malkok" else { return false }
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        let q = comps.queryItems ?? []
+        func val(_ name: String) -> String {
+            return q.first(where: { $0.name == name })?.value ?? ""
+        }
+        let title = val("title").isEmpty ? (val("card").isEmpty ? "아이폰 단축어" : val("card")) : val("title")
+        var body = val("text").isEmpty ? val("body") : val("text")
+        if body.isEmpty {
+            let merchant = val("merchant")
+            let amount = val("amount")
+            if !amount.isEmpty {
+                body = "\(merchant.isEmpty ? "결제" : merchant) \(amount)원 승인"
+            }
+        }
+        guard !body.isEmpty else { return false }
+        enqueue(title: title, body: body)
+        return true
+    }
+}
+
+@available(iOS 16.0, *)
+struct RecordPaymentIntent: AppIntent {
+    static var title: LocalizedStringResource = "말콕에 결제 문자·알림 자동 기록"
+    static var description = IntentDescription("수신한 카드·은행 결제 문자나 Apple Pay 거래 내역을 말콕 가계부에 자동으로 기록합니다.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "결제 문자 또는 거래 내용")
+    var text: String
+
+    @Parameter(title: "카드사 또는 발신자 (선택)", default: "")
+    var sender: String?
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        _ = PaymentAutoStore.enqueue(title: sender ?? "단축어 자동기록", body: text)
+        return .result(value: "말콕 자동 기록 대기열에 저장했습니다.")
+    }
+}
+
+@available(iOS 16.0, *)
+struct MalkokShortcutsProvider: AppShortcutsProvider {
+    static var appShortcuts: [AppShortcut] {
+        AppShortcut(
+            intent: RecordPaymentIntent(),
+            phrases: [
+                "\(.applicationName)에 결제 내역 기록",
+                "\(.applicationName) 자동 기록"
+            ],
+            shortTitle: "결제 내역 자동 기록",
+            systemImageName: "creditcard.fill"
+        )
+    }
+}
+
+@objc(PaymentAutoPlugin)
+public class PaymentAutoPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PaymentAutoPlugin"
+    public let jsName = "PaymentAuto"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "isEnabled", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "drainPending", returnType: CAPPluginReturnPromise)
+    ]
+
+    private var observer: NSObjectProtocol?
+
+    override public func load() {
+        super.load()
+        observer = NotificationCenter.default.addObserver(
+            forName: .malkokPaymentReceived,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self = self, let info = note.userInfo as? [String: Any] else { return }
+            if let itemId = info["id"] as? String {
+                PaymentAutoStore.removeById(itemId)
+            }
+            var jsObj = JSObject()
+            for (k, v) in info {
+                if let s = v as? String { jsObj[k] = s }
+                else if let n = v as? Int64 { jsObj[k] = Double(n) }
+                else if let n = v as? Int { jsObj[k] = n }
+            }
+            self.notifyListeners("paymentNotification", data: jsObj)
+        }
+    }
+
+    deinit {
+        if let obs = observer {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    @objc func isEnabled(_ call: CAPPluginCall) {
+        call.resolve(["enabled": true, "mode": "ios_shortcuts"])
+    }
+
+    @objc func openSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let url = URL(string: "shortcuts://") {
+                UIApplication.shared.open(url, options: [:]) { ok in
+                    call.resolve(["opened": ok])
+                }
+            } else {
+                call.resolve(["opened": false])
+            }
+        }
+    }
+
+    @objc func drainPending(_ call: CAPPluginCall) {
+        let raw = PaymentAutoStore.drain()
+        var arr: [JSObject] = []
+        for item in raw {
+            var jsObj = JSObject()
+            for (k, v) in item {
+                if let s = v as? String { jsObj[k] = s }
+                else if let n = v as? Int64 { jsObj[k] = Double(n) }
+                else if let n = v as? Int { jsObj[k] = n }
+            }
+            arr.append(jsObj)
+        }
+        call.resolve(["items": arr])
     }
 }
