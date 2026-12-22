@@ -680,22 +680,22 @@
       : gs.unit === 'month'
         ? `${limitTxt} · 이번 달 ${won(gs.curSpent)} 사용`
         : `이번 달 굿 소비 ${gs.goodCount}일 · ${limitTxt}`;
-    let h = `<div class="box" style="padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:8px">
-      <div style="min-width:0"><div style="font-size:14px;font-weight:700">${unitTitle}</div>
-        <small class="muted">${unitSub}</small></div>
-      <div style="display:flex;align-items:center;gap:6px;flex:none">
-        <span class="badge" style="font-size:12px;padding:4px 8px">${gs.todayGood ? '👍 진행중' : '💪 화이팅'}</span>
-        <button type="button" class="chip" id="goodSpendCfgBtn" style="padding:4px 8px;font-size:12px">⚙️ 기준</button>
+    let h = `<div class="box" style="padding:9px 12px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px">
+      <div style="min-width:0;flex:1"><div style="font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${unitTitle}</div>
+        <small class="muted" style="font-size:11px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${unitSub}</small></div>
+      <div style="display:flex;align-items:center;gap:4px;flex:none">
+        <span class="badge" style="font-size:11px;padding:3px 7px;margin:0">${gs.todayGood ? '👍 진행중' : '💪 화이팅'}</span>
+        <button type="button" class="chip" id="goodSpendCfgBtn" style="padding:3px 7px;font-size:11px">⚙️ 기준</button>
       </div>
     </div>
-    <div class="box" style="padding:10px 12px;margin-bottom:10px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <small class="muted" style="font-weight:600">⚡ 1초 원터치 기록</small>
-        <button type="button" class="chip" id="manageFavBtn" style="padding:3px 9px;font-size:12px">+ 관리</button>
+    <div class="box" style="padding:9px 12px;margin-bottom:8px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <small class="muted" style="font-weight:600;font-size:11.5px">⚡ 1초 원터치 기록</small>
+        <button type="button" class="chip" id="manageFavBtn" style="padding:2px 8px;font-size:11px">+ 관리</button>
       </div>
-      <div class="chips" id="favChips">${favs.length
+      <div class="chips" id="favChips" style="margin-top:4px">${favs.length
         ? favs.map((f, i) => `<button type="button" class="chip" data-fi="${i}">${ICON[f.category] || '⚡'} ${esc(f.memo)} ${f.amount.toLocaleString()}</button>`).join('')
-        : '<span class="muted" style="font-size:12px">자주 쓰는 커피·교통 등을 [+ 관리]로 등록해 1초 만에 기록하세요</span>'
+        : '<span class="muted" style="font-size:11.5px">자주 쓰는 커피·교통 등을 [+ 관리]로 등록해 1초 만에 기록하세요</span>'
       }</div>
     </div>`;
 
@@ -706,7 +706,7 @@
     for (let dt = new Date(pr.startDate); dt <= pr.endDate; dt.setDate(dt.getDate() + 1)) {
       const ds = Parser.ymd(dt), d = dt.getDate(), w = dt.getDay(), b = byDay[ds];
       const lbl = (getStartDay() > 1 && (d === 1 || ds === pr.start)) ? `${dt.getMonth() + 1}/${d}` : String(d);
-      const star = gs.goodMap[ds] ? '<span style="font-size:9px;margin-left:2px" title="굿 소비">🌟</span>' : '';
+      const star = gs.goodMap[ds] ? '<span style="font-size:8px;margin-left:1px" title="굿 소비">🌟</span>' : '';
       const fxHtml = b?.fx?.length ? b.fx.slice(0, 2).map(x => `<div class="${x.type === 'income' ? 'i' : 'e'}">${x.sign}${x.txt}</div>`).join('') : '';
       h += `<div class="day ${ds === todayS ? 'today' : ''} ${ds === selDay ? 'sel' : ''} ${w === 0 ? 'sun' : w === 6 ? 'sat' : ''}" data-d="${ds}"><div class="n">${lbl}${star}</div>${b?.i ? `<div class="i">+${b.i.toLocaleString()}</div>` : ''}${b?.e ? `<div class="e">-${b.e.toLocaleString()}</div>` : ''}${fxHtml}</div>`;
     }
@@ -3634,19 +3634,19 @@
 
   function openIosShortcutGuideModal() {
     openModal(`<h3 style="margin-top:0">⚡ 아이폰 결제 문자 · Apple Pay 자동 기록</h3>
-      <p class="muted" style="margin:0 0 10px;line-height:1.5">아이폰은 애플 보안 정책상 <b>기본 [단축어] 앱의 자동화</b>를 연결해 결제 문자를 백그라운드에서 자동 수집합니다. (최초 1회 · 1분 소요)</p>
-      <div class="box" style="padding:12px;margin-bottom:10px;background:var(--surface2)">
-        <b style="font-size:13.5px">📩 1. 카드·은행 결제 문자 자동화</b>
-        <ol style="margin:6px 0 0;padding-left:18px;font-size:13px;line-height:1.6">
-          <li>아이폰 기본 <b>단축어</b> 앱 → 하단 <b>[자동화]</b> 탭 → 우측 상단 <b>[+]</b></li>
-          <li><b>[메시지]</b> 선택 → <b>메시지 포함</b>에 <code>원</code> 입력 → <b>[즉시 실행]</b> 체크 후 다음</li>
-          <li><b>[새로운 빈 자동화]</b> → 동작 검색에서 <b>말콕</b> 검색</li>
-          <li><b>[말콕에 결제 문자·알림 자동 기록]</b> 선택 후, 파란색 <code>결제 문자 또는 거래 내용</code> 칸을 길게 눌러 <b>[단축어 입력]</b> 선택 → 완료!</li>
+      <p class="muted" style="margin:0 0 10px;line-height:1.45">아이폰은 애플 보안 정책상 타 앱 푸시를 직접 읽을 수 없어, <b>기본 [단축어] 자동화</b>로 결제 문자(SMS)와 Apple Pay를 백그라운드 수집합니다.</p>
+      <div class="box" style="padding:11px 12px;margin-bottom:8px;background:var(--surface2)">
+        <b style="font-size:13px">📩 1. 카드·은행 결제 문자 자동화 (추천)</b>
+        <ol style="margin:5px 0 0;padding-left:17px;font-size:12.5px;line-height:1.55">
+          <li><b>단축어</b> 앱 → 하단 <b>[자동화]</b> → 우측 상단 <b>[+]</b> → <b>[메시지]</b></li>
+          <li><b>발신자</b>에 내 카드사·은행 대표번호를 넣거나, <b>메시지 포함</b>에 <code>승인</code>(또는 <code>출금</code>) 입력 → <b>[즉시 실행]</b> 체크</li>
+          <li><b>[새로운 빈 자동화]</b> → <b>말콕</b> 검색 → <b>[말콕에 결제 문자·알림 자동 기록]</b> 선택 후 입력칸에 <b>[단축어 입력]</b> 연결!</li>
         </ol>
+        <small class="muted" style="display:block;margin-top:5px">💡 일상 문자("학원", "원래" 등)가 들어와도 말콕이 실제 결제 금액(숫자+원) 형식이 아니면 자동으로 무시합니다.</small>
       </div>
-      <div class="box" style="padding:12px;margin-bottom:12px;background:var(--surface2)">
-        <b style="font-size:13.5px">💳 2. Apple Pay(지갑) 결제 자동화 (선택)</b>
-        <p class="muted" style="margin:4px 0 0;font-size:12.5px;line-height:1.55">자동화 <b>[+] → [거래]</b> 선택 → 카드 체크 & <b>[즉시 실행]</b> → <b>[말콕에 결제 문자·알림 자동 기록]</b> 동작을 추가하고 가맹점·금액을 넣으면 Apple Pay 결제 즉시 기록돼요.</p>
+      <div class="box" style="padding:11px 12px;margin-bottom:10px;background:var(--surface2)">
+        <b style="font-size:13px">💳 2. Apple Pay(지갑) 결제 자동화</b>
+        <p class="muted" style="margin:4px 0 0;font-size:12px;line-height:1.5">자동화 <b>[+] → [거래]</b> → 카드 선택 & <b>[즉시 실행]</b> → <b>[말콕에 결제 문자·알림 자동 기록]</b>에 가맹점·금액을 연결하면 결제 즉시 자동 기록돼요.</p>
       </div>
       <div class="btns">
         <button type="button" class="btn gray" id="iosScClose">닫기</button>
